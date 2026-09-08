@@ -24,7 +24,7 @@ class ClientService : Service() {
         @Volatile
         var connected = false
 
-        /** Anahtar veya sürüm reddedildiyse sebebi. Arayuz bunu gosterir. */
+        /** Anahtar veya sürüm reddedildiyse sebebi. Arayüz bunu gösterir. */
         @Volatile
         var authError: String? = null
 
@@ -68,6 +68,10 @@ class ClientService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var lastHost = ""
 
+    // Bluetooth menzil dışındayken boşuna denememek için geri çekilme sayacı.
+    private var btFails = 0
+    private var btSkipUntil = 0L
+
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
 
@@ -81,24 +85,21 @@ class ClientService : Service() {
         thread { loop() }
     }
 
-    private fun host(): String {
-        Prefs.host(this).takeIf { it.isNotBlank() }?.let { return it }
-        try {
-            val cm = getSystemService(ConnectivityManager::class.java)
-            cm.getLinkProperties(cm.activeNetwork)?.routes
-                ?.firstOrNull { it.isDefaultRoute && it.gateway != null }
-                ?.gateway?.hostAddress?.let { return it }
-        } catch (ignored: Exception) {
-        }
-        return "192.168.43.1"
+    /** Hotspot'a bağlıyken sunucu ağ geçididir; başka ağda router'ı gösterir. */
+    private fun gateway(): String? = try {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm.getLinkProperties(cm.activeNetwork)?.routes
+            ?.firstOrNull { it.isDefaultRoute && it.gateway != null }
+            ?.gateway?.hostAddress
+    } catch (e: Exception) {
+        null
     }
 
     private fun loop() {
         while (running) {
             // Anahtar yanlışsa saniyede bir denemenin anlamı yok, uzun bekle.
             var wait = 3000L
-            // Önce hotspot üzerinden TCP, olmazsa eşleşmiş cihazlar üzerinden RFCOMM.
-            val link = connectTcp() ?: connectBt()
+            val link = connect()
 
             if (link != null) {
                 try {
@@ -118,15 +119,78 @@ class ClientService : Service() {
         }
     }
 
-    private fun connectTcp(): Link? = try {
-        val h = host()
-        val s = Socket().apply {
-            connect(InetSocketAddress(h, Prefs.port(this@ClientService)), 6000)
-            keepAlive = true
+    /**
+     * Taşıyıcı sırası pil tüketimine göre: RFCOMM radyosu birkaç mW, aynı ağda
+     * WiFi ondan pahalı, sunucunun hotspot'u açık tutması en pahalısı.
+     *
+     * Ama Bluetooth menzili kısa. İki telefon ayrı odadaysa her turda eşleşmiş
+     * cihaz başına saniyeler harcamanın anlamı yok, o yüzden üst üste üç
+     * başarısızlıktan sonra bir süre atlanıp WiFi'a geçiliyor.
+     */
+    private fun connect(): Link? {
+        val btOn = Prefs.bluetooth(this)
+        val btFirst = btOn && Prefs.btFirst(this) &&
+                System.currentTimeMillis() >= btSkipUntil
+
+        if (btFirst) {
+            connectBt()?.let { btFails = 0; return it }
+            noteBtFail()
         }
-        TcpLink(s, h)
+
+        connectTcp()?.let { return it }
+
+        // Bluetooth sıraya girmediyse ya da atlandıysa yedek olarak şimdi dene.
+        if (btOn && !btFirst) {
+            connectBt()?.let { btFails = 0; return it }
+            noteBtFail()
+        }
+        return null
+    }
+
+    private fun noteBtFail() {
+        btFails++
+        if (btFails >= 3) {
+            btSkipUntil = System.currentTimeMillis() + 5 * 60_000L
+            btFails = 0
+        }
+    }
+
+    /**
+     * Denenecek adresler, bilinenden tahmine doğru: QR veya elle girilen adres,
+     * en son mDNS ile bulunan adres, ağ geçidi, son çare hotspot varsayılanı.
+     */
+    private fun tcpHosts(): List<String> {
+        val list = LinkedHashSet<String>()
+        Prefs.host(this).takeIf { it.isNotBlank() }?.let { list += it }
+        Prefs.found(this).takeIf { it.isNotBlank() }?.let { list += it }
+        gateway()?.let { list += it }
+        list += "192.168.43.1"
+        return list.toList()
+    }
+
+    private fun dial(h: String, port: Int): Link? = try {
+        TcpLink(
+            Socket().apply {
+                connect(InetSocketAddress(h, port), 4000)
+                keepAlive = true
+            },
+            h
+        )
     } catch (e: Exception) {
         null
+    }
+
+    private fun connectTcp(): Link? {
+        val port = Prefs.port(this)
+        for (h in tcpHosts()) dial(h, port)?.let { return it }
+
+        // Bilinen adreslerin hiçbiri tutmadı: sunucunun IP'si değişmiş olabilir.
+        // Aynı ağdaysak mDNS ilanı onu bulur ve adres kendini onarır.
+        val (h, p) = discover(this) ?: return null
+        return dial(h, p)?.also {
+            Prefs.setFound(this, h)
+            Prefs.setPort(this, p)
+        }
     }
 
     /**

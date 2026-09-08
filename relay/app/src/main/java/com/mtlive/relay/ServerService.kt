@@ -24,6 +24,7 @@ class ServerService : Service() {
     private var server: ServerSocket? = null
     private var btServer: BluetoothServerSocket? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val ad by lazy { Advertiser(this) }
     private var wake: PowerManager.WakeLock? = null
 
     @Volatile
@@ -40,9 +41,15 @@ class ServerService : Service() {
         Prefs.orCreateKey(this)
         startForeground(1, Notif.ongoing(this, "Relay sunucu", "Port ${Prefs.port(this)}"))
 
+        // Kilit WiFi güç tasarrufunu kapatıyor, yani sürekli tutmak pahalı.
+        // Yalnızca TCP üzerinden bağlı bir istemci varken alınıyor; Bluetooth
+        // istemcisi veya hiç istemci yokken serbest bırakılıyor.
         wifiLock = applicationContext.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "relay:w")
-            .apply { setReferenceCounted(false); acquire() }
+            .apply { setReferenceCounted(false) }
+
+        // Aynı ağdaki istemciler sunucuyu adres tahmin etmeden bulabilsin.
+        ad.start(Prefs.port(this))
 
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "relay:p")
@@ -107,13 +114,14 @@ class ServerService : Service() {
         }
     }
 
-    /** Tasiyicidan bağımsız oturum: el sikis, sonra komutlari isle. */
+    /** Taşıyıcıdan bağımsız oturum: el sıkış, sonra komutları işle. */
     private fun serve(link: Link) {
-        val peer = Bus.Peer(link.writer)
+        val peer = Bus.Peer(link.writer, link.kind)
         try {
             if (!handshake(link, peer)) return
             Bus.add(peer)
             refreshNotif()
+            syncWifiLock()
             // İstemci pil/sinyali beklemeden görsün.
             peer.write(deviceStatus().toString())
             while (running) {
@@ -124,6 +132,7 @@ class ServerService : Service() {
         } finally {
             Bus.remove(peer)
             refreshNotif()
+            syncWifiLock()
             link.close()
         }
     }
@@ -186,6 +195,15 @@ class ServerService : Service() {
             }
         } catch (e: Exception) {
             peer.write(msg("error", "detail" to (e.message ?: "hata")).toString())
+        }
+    }
+
+    /** WiFi kilidi yalnızca TCP istemcisi varken gerekli. */
+    private fun syncWifiLock() {
+        val l = wifiLock ?: return
+        val need = Bus.countOf("wifi") > 0
+        runCatching {
+            if (need && !l.isHeld) l.acquire() else if (!need && l.isHeld) l.release()
         }
     }
 
@@ -324,7 +342,8 @@ class ServerService : Service() {
             btServer?.close()
         } catch (ignored: Exception) {
         }
-        wifiLock?.release()
+        ad.stop()
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
         wake?.release()
         super.onDestroy()
     }

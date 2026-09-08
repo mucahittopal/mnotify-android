@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec
 
 const val DEFAULT_PORT = 8765
 
-/** Protokol sürümü. İki taraf eşit degilse el sıkışma reddedilir. */
+/** Protokol sürümü. İki taraf eşit değilse el sıkışma reddedilir. */
 const val PROTO = 1
 
 /**
@@ -55,7 +55,7 @@ object Prefs {
     fun key(c: Context): String = p(c).getString("key", "") ?: ""
     fun setKey(c: Context, k: String) = p(c).edit().putString("key", Auth.normalize(k)).apply()
 
-    /** Sunucu tarafi: anahtar yoksa üret. Ilk ServerService baslangicinda cagrilir. */
+    /** Sunucu tarafı: anahtar yoksa üret. İlk ServerService başlangıcında çağrılır. */
     @Synchronized
     fun orCreateKey(c: Context): String {
         val k = key(c)
@@ -65,16 +65,30 @@ object Prefs {
         return fresh
     }
 
-    /** İstemci tarafi: sunucudan alinan son olayın sıra numarası. */
+    /** İstemci tarafı: sunucudan alınan son olayın sıra numarası. */
     fun seq(c: Context): Long = p(c).getLong("seq", 0)
     fun setSeq(c: Context, v: Long) = p(c).edit().putLong("seq", v).apply()
 
     fun historyDays(c: Context): Int = p(c).getInt("days", 3)
     fun setHistoryDays(c: Context, v: Int) = p(c).edit().putInt("days", v).apply()
 
-    /** Hotspot kapalıyken Bluetooth RFCOMM'a dusulsun mu. */
+    /** Bluetooth RFCOMM taşıyıcısı kullanılsın mı. */
     fun bluetooth(c: Context): Boolean = p(c).getBoolean("bt", true)
     fun setBluetooth(c: Context, v: Boolean) = p(c).edit().putBoolean("bt", v).apply()
+
+    /**
+     * Bluetooth önce denensin mi. Radyo olarak en az tüketen yol o, ama menzil
+     * kısa ve bant genişliği düşük; kapatılırsa WiFi öne geçer.
+     */
+    fun btFirst(c: Context): Boolean = p(c).getBoolean("btfirst", true)
+    fun setBtFirst(c: Context, v: Boolean) = p(c).edit().putBoolean("btfirst", v).apply()
+
+    /**
+     * mDNS ile bulunan sunucu adresi. Elle girilen [host] önceliklidir; bu
+     * yalnızca sunucunun IP'si değiştiğinde kendini onaran yedek.
+     */
+    fun found(c: Context): String = p(c).getString("found", "") ?: ""
+    fun setFound(c: Context, v: String) = p(c).edit().putString("found", v).apply()
 
     /**
      * En son başarıyla bağlanılan Bluetooth cihazının adresi. Eşleşmiş cihaz
@@ -94,12 +108,12 @@ object Prefs {
 object Auth {
     private val rnd = SecureRandom()
 
-    /** Kullanıcı elle yazacagi için karistirilmayan alfabe: I, O, 0, 1 yok. */
+    /** Kullanıcı elle yazacağı için karıştırılmayan alfabe: I, O, 0, 1 yok. */
     private const val ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
     fun newKey(): String = (1..8).map { ALPHA[rnd.nextInt(ALPHA.length)] }.joinToString("")
 
-    /** Bosluk ve harf buyuklugu farkini yut. İki tarafta da aynı sekilde uygulanir. */
+    /** Boşluk ve harf büyüklüğü farkını yut. İki tarafta da aynı şekilde uygulanır. */
     fun normalize(k: String): String = k.trim().replace(" ", "").uppercase()
 
     // java.util.Base64 API 26'dan beri var (minSdk 29). android.util.Base64
@@ -207,11 +221,11 @@ object Journal {
 }
 
 object Bus {
-    class Peer(private val out: PrintWriter) {
+    class Peer(private val out: PrintWriter, val kind: String) {
         @Volatile
         var authed = false
 
-        /** El sikismada istemcinin bildirdigi cihaz adi. Sunucu ekranında görünür. */
+        /** El sıkışmada istemcinin bildirdiği cihaz adı. Sunucu ekranında görünür. */
         @Volatile
         var name = ""
 
@@ -239,9 +253,14 @@ object Bus {
 
     fun authedCount(): Int = synchronized(peers) { peers.count { it.authed } }
 
-    /** Bağlı istemcilerin cihaz adlari. Aynı anda birden fazla istemci olabilir. */
+    /** Bağlı istemcilerin cihaz adları. Aynı anda birden fazla istemci olabilir. */
     fun names(): List<String> = synchronized(peers) {
         peers.filter { it.authed }.map { it.name.ifBlank { "istemci" } }
+    }
+
+    /** Belirli bir taşıyıcı üzerinden bağlı istemci sayısı ("wifi" / "bt"). */
+    fun countOf(kind: String): Int = synchronized(peers) {
+        peers.count { it.authed && it.kind == kind }
     }
 
     /**

@@ -62,7 +62,9 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Konuşma bazlı gruplanmış mesaj listesi | ✅ |
 | Sunucu telefonun pil ve sinyal durumu | ✅ |
 | Rehber senkronizasyonu ve kişi seçici | ✅ |
+| Aynı WiFi ağı üzerinden çalışma (hotspot gerekmez) | ✅ |
 | Hotspot kapalıyken Bluetooth'a düşme | ✅ |
+| mDNS ile sunucuyu otomatik bulma | ✅ |
 | Aynı anda birden fazla istemci | ✅ |
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
 | Uzaktan çağrı cevaplama ve kapatma | ✅ |
@@ -154,14 +156,36 @@ tekrar dener; anahtar reddedilmişse 15 saniye bekler. Bağlandığında önce
 `resume` ile birikenleri, sonra `sync` ile son 3 günün SMS geçmişini çeker.
 En son işlediği `seq` değerini `SharedPreferences`'a yazar.
 
-**Taşıyıcı** iki seçenekli. Önce hotspot üzerinden TCP denenir; kurulamazsa
-istemci eşleşmiş Bluetooth cihazları üzerinden RFCOMM'a düşer. Protokol
-(el sıkışma dahil) taşıyıcıdan bağımsız — ikisi de `Link` arayüzünü konuşur,
-aynı JSONL akar. Sunucu her iki dinleyiciyi de aynı anda açık tutar.
+**Taşıyıcı** iki seçenekli: TCP ve Bluetooth RFCOMM. Protokol (el sıkışma dahil)
+taşıyıcıdan bağımsız — ikisi de `Link` arayüzünü konuşur, aynı JSONL akar.
+Sunucu her iki dinleyiciyi de aynı anda açık tutar.
+
+**Sıralama pil tüketimine göre**, en ucuzdan pahalıya:
+
+| Yol | Radyo maliyeti | Notlar |
+|---|---|---|
+| Bluetooth RFCOMM | en düşük | menzil ~10 m, bant genişliği düşük |
+| Aynı WiFi ağı | orta | iki cihaz da mevcut bir ağa bağlı |
+| Sunucunun hotspot'u | en yüksek | SoftAP sürekli açık radyo demek |
+
+İstemci önce Bluetooth dener, sonra TCP'ye geçer. Ama Bluetooth menzili kısa:
+telefonlar ayrı odadaysa her turda eşleşmiş cihaz başına saniyeler harcamanın
+anlamı yok, o yüzden **üst üste üç başarısızlıktan sonra Bluetooth beş dakika
+atlanır** ve WiFi öne geçer. Ayarlardan hem Bluetooth tamamen kapatılabilir hem
+de sıra ("Önce Bluetooth") değiştirilebilir.
 
 Bluetooth yolu **tarama yapmaz**, yalnızca daha önce eşleştirilmiş cihazları
-dener. Bağlanamayan her cihaz için RFCOMM saniyeler sürdüğünden en son çalışan
-adres başa alınır ve `SharedPreferences`'a yazılır. Ayarlardan kapatılabilir.
+dener. En son çalışan adres başa alınır ve `SharedPreferences`'a yazılır.
+
+**Hotspot artık zorunlu değil.** İki cihaz aynı WiFi ağındaysa o yeterli;
+sunucunun adresi QR ile gelir. Adres bayatlarsa (DHCP yenilemesi, ağ değişimi)
+istemci **mDNS** ile sunucuyu yeniden bulur ve kaydı günceller. Denenen adres
+sırası: elle girilen ya da QR'dan gelen adres → en son mDNS ile bulunan →
+ağ geçidi → `192.168.43.1`.
+
+**WiFi kilidi koşullu.** `WIFI_MODE_FULL_HIGH_PERF` WiFi güç tasarrufunu
+kapattığı için sürekli tutmak pahalı. Kilit yalnızca TCP üzerinden bağlı bir
+istemci varken alınır; Bluetooth istemcisi veya hiç istemci yokken bırakılır.
 
 **Sunucu IP'si** hotspot'un varsayılan ağ geçidinden otomatik bulunur
 (`ConnectivityManager.getLinkProperties`). Bulamazsa `192.168.43.1` denenir.
@@ -253,6 +277,9 @@ izin yoksa veya SIM takılı değilse `-1` gelir ve istemci alanı gizler.
 {"t":"sync",        "since":1735689600000}
 {"t":"contacts_sync"}
 ```
+
+Sunucu ayrıca `_relay._tcp` mDNS servisini ilan eder; aynı ağdaki istemci
+adres tahmin etmeden onu bulabilir.
 
 `resume` bağlı olunmayan sürede biriken olayları kaldığı yerden ister,
 `sync` ise sunucunun SMS veritabanından geçmişi çeker. İkisi farklı kaynak.
@@ -392,6 +419,9 @@ adb shell pm clear com.mtlive.relay
   yalnızca relay arayüzünde görünür, eski telefonun kendi mesaj uygulamasında
   görünmez.
 - **MMS desteklenmiyor.** Sadece metin SMS.
+- **Aynı WiFi ağında router istemcileri ayırmamalı.** Bazı router'larda açık
+  olan "AP isolation" ayarı cihazların birbirine erişmesini engeller; o durumda
+  hotspot ya da Bluetooth kullanmak gerekir.
 - **Bluetooth yedeği önceden eşleştirme istiyor.** Tarama yapılmıyor; iki cihaz
   Android ayarlarından birbiriyle eşleştirilmiş olmalı. RFCOMM bant genişliği
   WiFi'nin çok altında, büyük `backlog` ve rehber senkronu belirgin şekilde
@@ -474,6 +504,7 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
     │       │   ├── Link.kt          taşıyıcı soyutlaması (TCP / Bluetooth)
     │       │   ├── Pairing.kt       QR yükü: anahtar + adres + port
     │       │   ├── Qr.kt            kare kod üretimi ve kamera okuyucu
+    │       │   ├── Discovery.kt     mDNS ilanı ve keşfi
     │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver
     │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
@@ -506,6 +537,8 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 | Ayarlar | `MainActivity.kt` → `SettingsUi()` |
 | Bağlantı davranışı | `ClientService.loop()` |
 | Yeni taşıyıcı eklemek | `Link.kt` + iki servisin accept/connect kısmı |
+| Taşıyıcı sırası / geri çekilme | `ClientService.connect()` |
+| Sunucu keşfi | `Discovery.kt` |
 
 ## Notlar
 

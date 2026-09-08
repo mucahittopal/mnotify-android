@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         ) {}
         // Rol biliniyorsa hemen iste, bilinmiyorsa seçimden sonra.
         Prefs.role(this).takeIf { it.isNotBlank() }?.let { ask(it) }
+        ensureService()
 
         setContent {
             MaterialTheme {
@@ -95,6 +96,26 @@ class MainActivity : ComponentActivity() {
 
                     else -> ClientUi()
                 }
+            }
+        }
+    }
+
+    /**
+     * Rol ve anahtar zaten kayıtlıysa servisi ayağa kaldırır.
+     *
+     * Servis daha önce yalnızca rol seçilirken ya da anahtar ilk girilirken
+     * başlatılıyordu. Uygulama zorla kapatıldıktan (veya süreç öldükten) sonra
+     * açıldığında arayüz çiziliyor ama hiçbir şey bağlanmıyordu. START_STICKY
+     * çoğu durumda kurtarıyor, force-stop sonrası kurtarmıyor.
+     *
+     * startForegroundService çalışan bir servise yalnızca onStartCommand yollar,
+     * yani tekrar çağrılması zararsız.
+     */
+    private fun ensureService() {
+        when (Prefs.role(this)) {
+            "server" -> startForegroundService(Intent(this, ServerService::class.java))
+            "client" -> if (Prefs.key(this).isNotBlank()) {
+                startForegroundService(Intent(this, ClientService::class.java))
             }
         }
     }
@@ -495,6 +516,7 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
     var days by remember { mutableStateOf(Prefs.historyDays(ctx).toString()) }
     var key by remember { mutableStateOf(Prefs.key(ctx)) }
     var bt by remember { mutableStateOf(Prefs.bluetooth(ctx)) }
+    var btFirst by remember { mutableStateOf(Prefs.btFirst(ctx)) }
     var scanning by remember { mutableStateOf(false) }
     var bad by remember { mutableStateOf(false) }
 
@@ -554,6 +576,22 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
             Switch(bt, { bt = it })
         }
 
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Önce Bluetooth")
+                Text(
+                    "Radyo olarak en az tüketen yol. Menzil kısaysa kapat, " +
+                            "WiFi öne geçsin.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(btFirst, { btFirst = it }, enabled = bt)
+        }
+
         Button({ bad = false; scanning = true }, Modifier.fillMaxWidth()) {
             Text("QR ile yeniden eşleş")
         }
@@ -566,6 +604,7 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
                 Prefs.setHistoryDays(ctx, days.toIntOrNull()?.coerceIn(1, 90) ?: 3)
                 Prefs.setKey(ctx, key)
                 Prefs.setBluetooth(ctx, bt)
+                Prefs.setBtFirst(ctx, btFirst)
                 // Yeni ayarlarla bağlanması için döngünün baştan kurulması gerekiyor.
                 ctx.stopService(Intent(ctx, ClientService::class.java))
                 ctx.startForegroundService(Intent(ctx, ClientService::class.java))
