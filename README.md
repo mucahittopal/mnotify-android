@@ -59,6 +59,7 @@ TCP soketi kuruyor, arada başka kimse yok.
 | İstemci bağlı değilken mesajları biriktirme | ✅ |
 | Bildirimden hızlı cevap yazma | ✅ |
 | Konuşma bazlı gruplanmış mesaj listesi | ✅ |
+| Sunucu telefonun pil ve sinyal durumu | ✅ |
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
 | Uzaktan çağrı cevaplama ve kapatma | ✅ |
 | Uzaktan arama başlatma | ✅ |
@@ -154,7 +155,9 @@ En son işlediği `seq` değerini `SharedPreferences`'a yazar.
 
 **Ayakta kalma:** her iki servis de foreground service olarak çalışır ve
 `PARTIAL_WAKE_LOCK` alır. Sunucu ayrıca `WIFI_MODE_FULL_HIGH_PERF` kilidi tutar
-ve 20 saniyede bir `ping` göndererek soketin ölmesini engeller.
+ve 20 saniyede bir `status` göndererek soketin ölmesini engeller. Bu mesaj aynı
+zamanda sunucu telefonun pil seviyesini ve sinyal gücünü taşır; istemci bunu
+bildirim satırında ve arayüzde gösterir.
 
 ## Protokol
 
@@ -194,13 +197,18 @@ Anahtar sunucu ilk açıldığında üretilir (8 karakter, karıştırılmayan a
 {"t":"call",    "seq":145, "number":"+90...", "name":"Ahmet", "state":"RINGING"}
 {"t":"backlog", "items":[{"addr":"...","name":"...","body":"...","ts":0,"out":false}]}
 {"t":"error",   "detail":"..."}
-{"t":"ping"}
+{"t":"status",  "batt":72, "charging":true, "signal":3}
 ```
 
 `state` değerleri: `RINGING`, `OFFHOOK`, `DIALING`, `IDLE`.
 
 Kalıcı olayların (`sms_in`, `sms_out`, `call`) artan bir `seq` alanı vardır.
-`backlog` ve `ping` anlıktır, `seq` taşımaz.
+`backlog` ve `status` anlıktır, `seq` taşımaz.
+
+`status` aynı zamanda nabız görevi görüyor: 20 saniyede bir gidiyor ve soketin
+ölmesini engelliyor. Eski `ping` mesajının yerini aldı — bilgi taşıdığı için
+daha faydalı bir keepalive. `signal` değeri `SignalStrength.getLevel()` (0-4),
+izin yoksa veya SIM takılı değilse `-1` gelir ve istemci alanı gizler.
 
 **Client → Server**
 
@@ -354,7 +362,7 @@ adb shell pm clear com.mtlive.relay
 - [x] Uzaktan arama başlatma (`placeCall`)
 - [x] Konuşma bazlı gruplanmış mesaj listesi
 - [x] Bildirimden hızlı cevap (`RemoteInput`)
-- [ ] Pil seviyesi ve sinyal gücü senkronizasyonu
+- [x] Pil seviyesi ve sinyal gücü senkronizasyonu
 
 **Orta vadeli**
 

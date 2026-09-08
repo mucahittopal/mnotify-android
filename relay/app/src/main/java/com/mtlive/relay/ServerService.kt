@@ -7,8 +7,10 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.BatteryManager
 import android.provider.Telephony
 import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -48,10 +50,11 @@ class ServerService : Service() {
             .apply { acquire() }
 
         thread { accept() }
+        // Soketi ayakta tutan nabiz artik pil ve sinyal de tasiyor.
         thread {
             while (running) {
                 Thread.sleep(20000)
-                Bus.volatilePush(msg("ping"))
+                Bus.volatilePush(deviceStatus())
             }
         }
     }
@@ -82,7 +85,9 @@ class ServerService : Service() {
         try {
             if (!handshake(sock, br, peer)) return
             Bus.add(peer)
-            status()
+            refreshNotif()
+            // Istemci pil/sinyali beklemeden gorsun.
+            peer.write(deviceStatus().toString())
             while (running) {
                 val l = br.readLine() ?: break
                 if (l.isNotBlank()) cmd(peer, JSONObject(l))
@@ -90,7 +95,7 @@ class ServerService : Service() {
         } catch (e: Exception) {
         } finally {
             Bus.remove(peer)
-            status()
+            refreshNotif()
             try {
                 sock.close()
             } catch (ignored: Exception) {
@@ -153,10 +158,30 @@ class ServerService : Service() {
         }
     }
 
-    private fun status() = Notif.update(
+    private fun refreshNotif() = Notif.update(
         this, 1, "Relay server",
         "Port ${Prefs.port(this)} - ${Bus.authedCount()} istemci"
     )
+
+    /**
+     * Sunucu telefonunun anlik durumu. Gunluge yazilmaz: eski bir pil seviyesini
+     * sonradan tekrar oynatmanin anlami yok, her zaman en tazesi gecerli.
+     */
+    private fun deviceStatus(): JSONObject {
+        val bm = getSystemService(BatteryManager::class.java)
+        val signal = try {
+            // READ_PHONE_STATE yoksa veya SIM yoksa -1 doner, istemci gizler.
+            getSystemService(TelephonyManager::class.java).signalStrength?.level ?: -1
+        } catch (e: Exception) {
+            -1
+        }
+        return msg(
+            "status",
+            "batt" to bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+            "charging" to bm.isCharging,
+            "signal" to signal
+        )
+    }
 
     private fun telecom() = getSystemService(TelecomManager::class.java)
 

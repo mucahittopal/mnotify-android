@@ -228,7 +228,13 @@ fun ClientUi() {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(if (ok) "Bagli" else ClientService.authError ?: "Baglanti yok")
+            Column {
+                Text(if (ok) "Bagli" else ClientService.authError ?: "Baglanti yok")
+                // Eski telefonun pil ve sinyali; hotspot acik telefon cepte kaliyor.
+                if (ok) ClientService.statusLine().takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             TextButton({ settings = true }) { Text("Ayarlar") }
         }
 

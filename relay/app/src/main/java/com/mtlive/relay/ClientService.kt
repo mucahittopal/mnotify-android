@@ -28,6 +28,21 @@ class ClientService : Service() {
         @Volatile
         var authError: String? = null
 
+        /** Sunucu telefonunun son bildirdigi pil ve sinyal durumu. */
+        @Volatile
+        var serverStatus: JSONObject? = null
+
+        /** "%72+ - sinyal 3/4" gibi kisa ozet, durum yoksa bos. */
+        fun statusLine(): String {
+            val s = serverStatus ?: return ""
+            val parts = mutableListOf<String>()
+            s.optInt("batt", -1).takeIf { it >= 0 }?.let {
+                parts += "%" + it + if (s.optBoolean("charging")) "+" else ""
+            }
+            s.optInt("signal", -1).takeIf { it >= 0 }?.let { parts += "sinyal $it/4" }
+            return parts.joinToString(" - ")
+        }
+
         val log = Collections.synchronizedList(mutableListOf<JSONObject>())
         var onEvent: ((JSONObject) -> Unit)? = null
 
@@ -45,6 +60,7 @@ class ClientService : Service() {
     @Volatile
     private var running = true
     private var wake: PowerManager.WakeLock? = null
+    private var lastHost = ""
 
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
@@ -91,7 +107,8 @@ class ClientService : Service() {
                     out = w
                     connected = true
                     authError = null
-                    Notif.update(this, 2, "Relay client", "Bagli - $h")
+                    lastHost = h
+                    refreshNotif()
                     onEvent?.invoke(msg("_state", "ok" to true))
 
                     // Once bagli olmadigimiz surede birikenler, sonra SMS gecmisi.
@@ -113,6 +130,7 @@ class ClientService : Service() {
             }
             connected = false
             out = null
+            serverStatus = null
             Notif.update(this, 2, "Relay client", authError ?: "Baglanti yok")
             onEvent?.invoke(msg("_state", "ok" to false))
             Thread.sleep(wait)
@@ -153,12 +171,23 @@ class ClientService : Service() {
         return true
     }
 
+    private fun refreshNotif() = Notif.update(
+        this, 2, "Relay client",
+        listOf("Bagli - $lastHost", statusLine()).filter { it.isNotBlank() }.joinToString(" - ")
+    )
+
     private fun dispatch(o: JSONObject) {
         // Gunlukten gelen her olayin sira numarasi var; nerede kaldigimizi buradan biliyoruz.
         o.optLong("seq").takeIf { it > 0 }?.let { Prefs.setSeq(this, it) }
 
         when (o.optString("t")) {
+            // ping eski surumlerden gelebilir; status onun yerini aldi.
             "ping" -> return
+
+            "status" -> {
+                serverStatus = o
+                refreshNotif()
+            }
 
             "sms_in" -> {
                 val chat = Chats.add(
