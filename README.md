@@ -171,7 +171,7 @@ anahtarla HMAC-SHA256 ile imzalar. **Anahtarın kendisi ağdan geçmez.**
 
 ```json
 S→C  {"t":"hello", "v":1, "nonce":"<base64 18 bayt>"}
-C→S  {"t":"auth",  "v":1, "mac":"<base64 HMAC-SHA256(anahtar, nonce)>"}
+C→S  {"t":"auth",  "v":1, "name":"SM-S921B", "mac":"<base64 HMAC-SHA256(anahtar, nonce)>"}
 S→C  {"t":"ready", "seq":142}
 ```
 
@@ -183,6 +183,10 @@ S→C  {"t":"denied", "reason":"anahtar"}   // veya "surum"
 
 Doğrulanmamış bir soket `Bus`'a hiç eklenmez, yani hiçbir olay göremez ve
 gönderdiği komut işlenmez. El sıkışma 10 saniyede bitmezse soket düşer.
+
+Aynı anda birden fazla istemci bağlanabilir; her biri kendi `seq` değerinden
+devam eder, olaylar hepsine gider. `auth` içindeki `name` (cihaz modeli) sunucu
+ekranında ve bildiriminde görünür.
 
 Anahtar sunucu ilk açıldığında üretilir (8 karakter, karıştırılmayan alfabe:
 `I`, `O`, `0`, `1` yok) ve sunucu ekranında gösterilir. İstemciye elle yazılır.
@@ -367,7 +371,7 @@ adb shell pm clear com.mtlive.relay
 **Orta vadeli**
 
 - [ ] Bluetooth RFCOMM'a fallback (hotspot kapalıyken)
-- [ ] Çoklu istemci desteği (tablet ve telefon aynı anda)
+- [x] Çoklu istemci desteği (tablet ve telefon aynı anda)
 - [ ] Rehber senkronizasyonu
 - [x] Sunucu tarafında mesaj kuyruğu (istemci bağlı değilken biriktirme)
 - [x] Ayarlar ekranı (port, host, geçmiş süresi)

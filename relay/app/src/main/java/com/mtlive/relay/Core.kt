@@ -190,6 +190,10 @@ object Bus {
         @Volatile
         var authed = false
 
+        /** El sikismada istemcinin bildirdigi cihaz adi. Sunucu ekraninda gorunur. */
+        @Volatile
+        var name = ""
+
         /**
          * PrintWriter IOException firlatmaz, hatayi kendi icinde bayrakla tutar.
          * Basari bu yuzden checkError() ile sorulur; aksi halde kopmus istemci
@@ -213,6 +217,11 @@ object Bus {
     }
 
     fun authedCount(): Int = synchronized(peers) { peers.count { it.authed } }
+
+    /** Bagli istemcilerin cihaz adlari. Ayni anda birden fazla istemci olabilir. */
+    fun names(): List<String> = synchronized(peers) {
+        peers.filter { it.authed }.map { it.name.ifBlank { "istemci" } }
+    }
 
     /**
      * Olayi gunluge yazar, sonra dogrulanmis istemcilere yollar.

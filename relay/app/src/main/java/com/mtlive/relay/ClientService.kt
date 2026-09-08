@@ -3,6 +3,7 @@ package com.mtlive.relay
 import android.app.Service
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import org.json.JSONObject
@@ -156,7 +157,13 @@ class ClientService : Service() {
         }
 
         w.println(
-            msg("auth", "v" to PROTO, "mac" to Auth.mac(key, hello.optString("nonce"))).toString()
+            msg(
+                "auth",
+                "v" to PROTO,
+                // Sunucuda birden fazla istemci olabilir, ayirt edilebilsinler.
+                "name" to Build.MODEL,
+                "mac" to Auth.mac(key, hello.optString("nonce"))
+            ).toString()
         )
         w.flush()
 

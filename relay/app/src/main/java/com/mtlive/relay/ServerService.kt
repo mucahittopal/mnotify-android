@@ -130,6 +130,7 @@ class ServerService : Service() {
         }
 
         peer.authed = true
+        peer.name = o.optString("name")
         peer.write(msg("ready", "seq" to Journal.current()).toString())
         sock.soTimeout = 0
         return true
@@ -158,10 +159,14 @@ class ServerService : Service() {
         }
     }
 
-    private fun refreshNotif() = Notif.update(
-        this, 1, "Relay server",
-        "Port ${Prefs.port(this)} - ${Bus.authedCount()} istemci"
-    )
+    private fun refreshNotif() {
+        val who = Bus.names()
+        Notif.update(
+            this, 1, "Relay server",
+            if (who.isEmpty()) "Port ${Prefs.port(this)} - istemci yok"
+            else "Port ${Prefs.port(this)} - " + who.joinToString(", ")
+        )
+    }
 
     /**
      * Sunucu telefonunun anlik durumu. Gunluge yazilmaz: eski bir pil seviyesini

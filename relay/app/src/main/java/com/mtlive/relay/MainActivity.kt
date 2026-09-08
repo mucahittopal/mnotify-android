@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -136,12 +138,27 @@ fun RolePicker(pick: (String) -> Unit) {
 fun ServerUi(ctx: Context) {
     // Anahtar servis baslarken uretiliyor; kullanici bunu ikinci telefona yazacak.
     var key by remember { mutableStateOf(Prefs.orCreateKey(ctx)) }
+    var peers by remember { mutableStateOf(Bus.names()) }
+
+    // Bus gozlemlenebilir degil; ekran acikken iki saniyede bir bakiyoruz.
+    LaunchedEffect(Unit) {
+        while (true) {
+            peers = Bus.names()
+            delay(2000)
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Spacer(Modifier.height(48.dp))
         Text("Server aktif", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
         Text("Hotspot acik kalmali. Port ${Prefs.port(ctx)} dinleniyor.")
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            if (peers.isEmpty()) "Bagli istemci yok."
+            else "Bagli istemciler: " + peers.joinToString(", ")
+        )
 
         Spacer(Modifier.height(24.dp))
         Card(Modifier.fillMaxWidth()) {
