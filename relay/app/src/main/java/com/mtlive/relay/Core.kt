@@ -10,12 +10,20 @@ import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.telephony.SmsManager
+import android.util.Base64
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
+import java.io.File
 import java.io.PrintWriter
+import java.security.SecureRandom
 import java.util.Collections
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
-const val PORT = 8765
+const val DEFAULT_PORT = 8765
+
+/** Protokol surumu. Iki taraf esit degilse el sikisma reddedilir. */
+const val PROTO = 1
 
 fun msg(t: String, vararg kv: Pair<String, Any?>): JSONObject {
     val o = JSONObject().put("t", t).put("ts", System.currentTimeMillis())
@@ -25,30 +33,190 @@ fun msg(t: String, vararg kv: Pair<String, Any?>): JSONObject {
 
 object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("relay", Context.MODE_PRIVATE)
+
     fun role(c: Context): String = p(c).getString("role", "") ?: ""
     fun setRole(c: Context, r: String) = p(c).edit().putString("role", r).apply()
+
     fun host(c: Context): String = p(c).getString("host", "") ?: ""
     fun setHost(c: Context, h: String) = p(c).edit().putString("host", h).apply()
+
+    fun port(c: Context): Int = p(c).getInt("port", DEFAULT_PORT)
+    fun setPort(c: Context, v: Int) = p(c).edit().putInt("port", v).apply()
+
+    fun key(c: Context): String = p(c).getString("key", "") ?: ""
+    fun setKey(c: Context, k: String) = p(c).edit().putString("key", Auth.normalize(k)).apply()
+
+    /** Sunucu tarafi: anahtar yoksa uret. Ilk ServerService baslangicinda cagrilir. */
+    @Synchronized
+    fun orCreateKey(c: Context): String {
+        val k = key(c)
+        if (k.isNotBlank()) return k
+        val fresh = Auth.newKey()
+        setKey(c, fresh)
+        return fresh
+    }
+
+    /** Istemci tarafi: sunucudan alinan son olayin sira numarasi. */
+    fun seq(c: Context): Long = p(c).getLong("seq", 0)
+    fun setSeq(c: Context, v: Long) = p(c).edit().putLong("seq", v).apply()
+
+    fun historyDays(c: Context): Int = p(c).getInt("days", 3)
+    fun setHistoryDays(c: Context, v: Int) = p(c).edit().putInt("days", v).apply()
+}
+
+/**
+ * Paylasilan anahtarla challenge-response dogrulama. Anahtarin kendisi agdan
+ * hic gecmez: sunucu rastgele bir nonce yollar, istemci HMAC-SHA256 ile imzalar.
+ *
+ * Bu sifreleme degil, trafik hala duz JSON. Amaci ayni agdaki yabanci bir
+ * cihazin baglanip SMS gondermesini engellemek.
+ */
+object Auth {
+    private val rnd = SecureRandom()
+
+    /** Kullanici elle yazacagi icin karistirilmayan alfabe: I, O, 0, 1 yok. */
+    private const val ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+    fun newKey(): String = (1..8).map { ALPHA[rnd.nextInt(ALPHA.length)] }.joinToString("")
+
+    /** Bosluk ve harf buyuklugu farkini yut. Iki tarafta da ayni sekilde uygulanir. */
+    fun normalize(k: String): String = k.trim().replace(" ", "").uppercase()
+
+    fun nonce(): String =
+        Base64.encodeToString(ByteArray(18).also { rnd.nextBytes(it) }, Base64.NO_WRAP)
+
+    fun mac(key: String, nonce: String): String {
+        val m = Mac.getInstance("HmacSHA256")
+        m.init(SecretKeySpec(normalize(key).toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return Base64.encodeToString(m.doFinal(nonce.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    }
+
+    /** Zamanlama sizintisi olmasin diye erken cikmayan karsilastirma. */
+    fun equal(a: String, b: String): Boolean {
+        val x = a.toByteArray(Charsets.UTF_8)
+        val y = b.toByteArray(Charsets.UTF_8)
+        if (x.size != y.size) return false
+        var r = 0
+        for (i in x.indices) r = r or (x[i].toInt() xor y[i].toInt())
+        return r == 0
+    }
+}
+
+/**
+ * Sunucudan cikan olaylarin kalici gunlugu. Istemci bagli degilken gelen SMS ve
+ * cagrilar buraya yazilir, istemci baglaninca kaldigi yerden devam eder.
+ *
+ * Her satir bir JSON nesnesi, icinde artan "seq" alani bulunur.
+ */
+object Journal {
+    private const val KEEP = 500
+    private const val TRIM_AT = 900
+
+    private var file: File? = null
+    private var seq = 0L
+
+    @Synchronized
+    fun ensure(c: Context) {
+        if (file != null) return
+        val f = File(c.applicationContext.filesDir, "journal.jsonl")
+        file = f
+        seq = try {
+            if (!f.exists()) 0L
+            else f.readLines().lastOrNull { it.isNotBlank() }
+                ?.let { JSONObject(it).optLong("seq", 0) } ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
+    /** Olaya sira numarasi basar ve diske yazar. Numara geri doner. */
+    @Synchronized
+    fun append(o: JSONObject): Long {
+        val f = file ?: return 0L
+        seq++
+        o.put("seq", seq)
+        try {
+            f.appendText(o.toString() + "\n")
+            if (f.readLines().size > TRIM_AT) trim(f)
+        } catch (e: Exception) {
+        }
+        return seq
+    }
+
+    /** Son yazilan olayin sira numarasi. Istemci geride mi, ilerde mi anlar. */
+    @Synchronized
+    fun current(): Long = seq
+
+    /** since'ten sonraki olaylar, eskiden yeniye siralanmis. */
+    @Synchronized
+    fun since(n: Long): List<JSONObject> = try {
+        file?.readLines().orEmpty()
+            .filter { it.isNotBlank() }
+            .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+            .filter { it.optLong("seq") > n }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    @Synchronized
+    fun clear() {
+        try {
+            file?.writeText("")
+        } catch (e: Exception) {
+        }
+        seq = 0
+    }
+
+    private fun trim(f: File) {
+        try {
+            val keep = f.readLines().filter { it.isNotBlank() }.takeLast(KEEP)
+            f.writeText(keep.joinToString("\n", postfix = "\n"))
+        } catch (e: Exception) {
+        }
+    }
 }
 
 object Bus {
-    private val peers = Collections.synchronizedList(mutableListOf<PrintWriter>())
+    class Peer(private val out: PrintWriter) {
+        @Volatile
+        var authed = false
 
-    fun add(w: PrintWriter) {
-        peers.add(w)
+        fun write(s: String) = synchronized(out) { out.println(s); out.flush() }
     }
 
-    fun remove(w: PrintWriter) {
-        peers.remove(w)
+    private val peers = Collections.synchronizedList(mutableListOf<Peer>())
+
+    fun add(p: Peer) {
+        peers.add(p)
     }
 
-    fun push(o: JSONObject) {
-        val s = o.toString()
+    fun remove(p: Peer) {
+        peers.remove(p)
+    }
+
+    fun authedCount(): Int = synchronized(peers) { peers.count { it.authed } }
+
+    /**
+     * Olayi gunluge yazar, sonra dogrulanmis istemcilere yollar.
+     * Bagli istemci yoksa olay kaybolmaz, gunlukte bekler.
+     */
+    fun push(c: Context, o: JSONObject) {
+        Journal.ensure(c)
+        Journal.append(o)
+        fanout(o.toString())
+    }
+
+    /** Gunluge girmeyen anlik trafik: ping, backlog gibi. */
+    fun volatilePush(o: JSONObject) = fanout(o.toString())
+
+    private fun fanout(s: String) {
         synchronized(peers) {
             val it = peers.iterator()
             while (it.hasNext()) {
+                val p = it.next()
+                if (!p.authed) continue
                 try {
-                    it.next().apply { println(s); flush() }
+                    p.write(s)
                 } catch (e: Exception) {
                     it.remove()
                 }

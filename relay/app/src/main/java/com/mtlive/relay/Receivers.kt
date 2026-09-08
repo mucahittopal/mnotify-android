@@ -12,6 +12,7 @@ class SmsReceiver : BroadcastReceiver() {
         val m = Telephony.Sms.Intents.getMessagesFromIntent(i) ?: return
         val from = m.firstOrNull()?.originatingAddress ?: return
         Bus.push(
+            c,
             msg(
                 "sms_in",
                 "from" to from,
@@ -29,6 +30,7 @@ class CallReceiver : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         val num = i.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: ""
         Bus.push(
+            c,
             msg(
                 "call",
                 "number" to num,

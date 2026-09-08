@@ -55,6 +55,8 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Gelen çağrı bildirimi (arayan numara ve isim) | ✅ |
 | Bağlantı koptuğunda otomatik yeniden bağlanma | ✅ |
 | Yeniden başlatmada otomatik açılma | ✅ |
+| Paylaşılan anahtarla kimlik doğrulama | ✅ |
+| İstemci bağlı değilken mesajları biriktirme | ✅ |
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
 | Uzaktan çağrı cevaplama | ⏳ [yol haritası](#yol-haritası) |
 
@@ -127,12 +129,21 @@ içermiyor ama mimarisi engellemiyor.
 **Rol seçimi** ilk açılışta yapılır ve `SharedPreferences`'a yazılır.
 Aynı APK her iki cihaza kurulur.
 
-**Bus** bağlı istemcilerin `PrintWriter` listesini tutar. `BroadcastReceiver`'lar
-bir olay yakaladığında `Bus.push()` çağırır, tüm bağlı istemcilere JSON gider.
-Yazma hatası veren istemci listeden düşer.
+**Bus** bağlı istemcileri tutar. `BroadcastReceiver`'lar bir olay yakaladığında
+`Bus.push()` çağırır; olay önce **journal**'a yazılır, sonra doğrulanmış
+istemcilere JSON olarak gider. Yazma hatası veren istemci listeden düşer.
+Doğrulanmamış soketler hiçbir olay görmez.
+
+**Journal** sunucudan çıkan olayların diskteki JSONL günlüğü
+(`filesDir/journal.jsonl`, son 500 kayıt). Her olaya artan bir `seq` basar.
+İstemci bağlı değilken gelen SMS ve çağrılar burada bekler; istemci
+bağlandığında `resume` ile kaldığı yerden devam eder. Sunucu süreci ölse bile
+kayıt kaybolmaz.
 
 **ClientService** sonsuz döngüde bağlanmayı dener, kopunca 3 saniye bekleyip
-tekrar dener. Bağlandığında `sync` gönderip son 3 günün geçmişini çeker.
+tekrar dener; anahtar reddedilmişse 15 saniye bekler. Bağlandığında önce
+`resume` ile birikenleri, sonra `sync` ile son 3 günün SMS geçmişini çeker.
+En son işlediği `seq` değerini `SharedPreferences`'a yazar.
 
 **Sunucu IP'si** hotspot'un varsayılan ağ geçidinden otomatik bulunur
 (`ConnectivityManager.getLinkProperties`). Bulamazsa `192.168.43.1` denenir.
@@ -147,25 +158,57 @@ ve 20 saniyede bir `ping` göndererek soketin ölmesini engeller.
 Port **8765**, TCP, UTF-8, satır başına bir JSON nesnesi (JSONL).
 Her mesajda `t` (tip) ve `ts` (unix milisaniye) alanı bulunur.
 
+### El sıkışma
+
+Bağlantı kurulur kurulmaz sunucu bir nonce yollar, istemci bunu paylaşılan
+anahtarla HMAC-SHA256 ile imzalar. **Anahtarın kendisi ağdan geçmez.**
+
+```json
+S→C  {"t":"hello", "v":1, "nonce":"<base64 18 bayt>"}
+C→S  {"t":"auth",  "v":1, "mac":"<base64 HMAC-SHA256(anahtar, nonce)>"}
+S→C  {"t":"ready", "seq":142}
+```
+
+İmza tutmazsa veya protokol sürümü uyuşmazsa sunucu bağlantıyı kapatır:
+
+```json
+S→C  {"t":"denied", "reason":"anahtar"}   // veya "surum"
+```
+
+Doğrulanmamış bir soket `Bus`'a hiç eklenmez, yani hiçbir olay göremez ve
+gönderdiği komut işlenmez. El sıkışma 10 saniyede bitmezse soket düşer.
+
+Anahtar sunucu ilk açıldığında üretilir (8 karakter, karıştırılmayan alfabe:
+`I`, `O`, `0`, `1` yok) ve sunucu ekranında gösterilir. İstemciye elle yazılır.
+
+### Olay mesajları
+
 **Server → Client**
 
 ```json
-{"t":"sms_in",  "from":"+90...", "name":"Ahmet", "body":"..."}
-{"t":"sms_out", "to":"+90...",   "body":"..."}
-{"t":"call",    "number":"+90...", "name":"Ahmet", "state":"RINGING"}
-{"t":"backlog", "items":[{"addr":"...","body":"...","out":false}]}
+{"t":"sms_in",  "seq":143, "from":"+90...", "name":"Ahmet", "body":"..."}
+{"t":"sms_out", "seq":144, "to":"+90...",   "body":"..."}
+{"t":"call",    "seq":145, "number":"+90...", "name":"Ahmet", "state":"RINGING"}
+{"t":"backlog", "items":[{"addr":"...","name":"...","body":"...","ts":0,"out":false}]}
 {"t":"error",   "detail":"..."}
 {"t":"ping"}
 ```
 
 `state` değerleri: `RINGING`, `OFFHOOK`, `IDLE`.
 
+Kalıcı olayların (`sms_in`, `sms_out`, `call`) artan bir `seq` alanı vardır.
+`backlog` ve `ping` anlıktır, `seq` taşımaz.
+
 **Client → Server**
 
 ```json
 {"t":"send_sms", "to":"+90...", "body":"..."}
+{"t":"resume",   "since":142}
 {"t":"sync",     "since":1735689600000}
 ```
+
+`resume` bağlı olunmayan sürede biriken olayları kaldığı yerden ister,
+`sync` ise sunucunun SMS veritabanından geçmişi çeker. İkisi farklı kaynak.
 
 Protokol kasıtlı olarak düz metin ve şemasız. Yeni bir mesaj tipi eklemek için
 `ServerService.cmd()` veya `ClientService.dispatch()` içindeki `when` bloğuna
@@ -272,10 +315,12 @@ adb shell pm clear com.mtlive.relay
   yalnızca relay arayüzünde görünür, eski telefonun kendi mesaj uygulamasında
   görünmez.
 - **MMS desteklenmiyor.** Sadece metin SMS.
-- **Şifreleme yok.** Trafik düz JSON. Hotspot WPA2 ile korunduğu ve ağda
-  yalnızca iki cihaz olduğu varsayılıyor. Paylaşılan bir ağda kullanma.
-- **Kimlik doğrulama yok.** Aynı ağdaki herhangi bir cihaz 8765'e bağlanıp
-  SMS gönderebilir.
+- **Şifreleme yok.** Kimlik doğrulama var ama trafiğin kendisi düz JSON.
+  Ağı dinleyebilen biri mesajları okuyabilir. Hotspot WPA2 ile korunduğu
+  varsayılıyor; paylaşılan bir ağda kullanma.
+- **Anahtar tekrar oynatmaya karşı korur, oturumu şifrelemez.** Her bağlantıda
+  yeni nonce üretildiği için kaydedilmiş bir el sıkışma tekrar kullanılamaz,
+  ancak açık oturuma araya girip komut enjekte etmeye karşı koruma yok.
 - **Tek SIM.** Çift SIM cihazlarda hangi hattan gönderileceği seçilemiyor.
 - **Hotspot pil tüketimi.** Sunucu telefonun günü çıkarması için geniş batarya
   veya powerbank gerekebilir.
@@ -287,7 +332,7 @@ adb shell pm clear com.mtlive.relay
 
 **Kısa vadeli**
 
-- [ ] TLS veya paylaşılan anahtarla el sıkışma (kimlik doğrulama)
+- [x] Paylaşılan anahtarla el sıkışma (kimlik doğrulama)
 - [ ] Uzaktan çağrı cevaplama ve kapatma (`ANSWER_PHONE_CALLS` + `TelecomManager`)
 - [ ] Uzaktan arama başlatma (`placeCall`)
 - [ ] Konuşma bazlı gruplanmış mesaj listesi
@@ -299,7 +344,7 @@ adb shell pm clear com.mtlive.relay
 - [ ] Bluetooth RFCOMM'a fallback (hotspot kapalıyken)
 - [ ] Çoklu istemci desteği (tablet ve telefon aynı anda)
 - [ ] Rehber senkronizasyonu
-- [ ] Sunucu tarafında mesaj kuyruğu (istemci bağlı değilken biriktirme)
+- [x] Sunucu tarafında mesaj kuyruğu (istemci bağlı değilken biriktirme)
 - [ ] Ayarlar ekranı (port, host, geçmiş süresi)
 
 **Uzun vadeli ve araştırma**
@@ -341,6 +386,8 @@ adb shell pm clear com.mtlive.relay
 | Yapmak istediğin | Dosya |
 |---|---|
 | Yeni protokol mesajı | `ServerService.cmd()` / `ClientService.dispatch()` |
+| El sıkışma / kimlik doğrulama | `Core.kt` → `Auth`, iki servisin `handshake()` |
+| Kuyruk davranışı | `Core.kt` → `Journal` |
 | Yeni telefon olayı yakalamak | `Receivers.kt` + manifest `<receiver>` |
 | Bildirim görünümü | `Core.kt` → `Notif` |
 | Arayüz | `MainActivity.kt` → `ClientUi()` |

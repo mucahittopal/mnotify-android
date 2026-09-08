@@ -19,18 +19,23 @@ class ClientService : Service() {
 
     companion object {
         @Volatile
-        var out: PrintWriter? = null
+        private var out: PrintWriter? = null
 
         @Volatile
         var connected = false
+
+        /** Anahtar veya surum reddedildiyse sebebi. Arayuz bunu gosterir. */
+        @Volatile
+        var authError: String? = null
 
         val log = Collections.synchronizedList(mutableListOf<JSONObject>())
         var onEvent: ((JSONObject) -> Unit)? = null
 
         fun send(o: JSONObject) {
+            val w = out ?: return
             thread {
                 try {
-                    out?.apply { println(o.toString()); flush() }
+                    synchronized(w) { w.println(o.toString()); w.flush() }
                 } catch (ignored: Exception) {
                 }
             }
@@ -70,17 +75,36 @@ class ClientService : Service() {
     private fun loop() {
         while (running) {
             val h = host()
+            // Anahtar yanlissa saniyede bir denemenin anlami yok, uzun bekle.
+            var wait = 3000L
             try {
                 Socket().apply {
-                    connect(InetSocketAddress(h, PORT), 6000)
+                    connect(InetSocketAddress(h, Prefs.port(this@ClientService)), 6000)
                     keepAlive = true
                 }.use { s ->
-                    out = PrintWriter(OutputStreamWriter(s.getOutputStream(), "UTF-8"))
+                    val w = PrintWriter(OutputStreamWriter(s.getOutputStream(), "UTF-8"))
                     val br = BufferedReader(InputStreamReader(s.getInputStream(), "UTF-8"))
+                    if (!handshake(s, br, w)) {
+                        wait = 15000L
+                        return@use
+                    }
+
+                    out = w
                     connected = true
+                    authError = null
                     Notif.update(this, 2, "Relay client", "Bagli - $h")
                     onEvent?.invoke(msg("_state", "ok" to true))
-                    send(msg("sync", "since" to (System.currentTimeMillis() - 259200000L)))
+
+                    // Once bagli olmadigimiz surede birikenler, sonra SMS gecmisi.
+                    send(msg("resume", "since" to Prefs.seq(this)))
+                    send(
+                        msg(
+                            "sync",
+                            "since" to System.currentTimeMillis() -
+                                    Prefs.historyDays(this) * 86400000L
+                        )
+                    )
+
                     while (running) {
                         val l = br.readLine() ?: break
                         if (l.isNotBlank()) dispatch(JSONObject(l))
@@ -90,13 +114,50 @@ class ClientService : Service() {
             }
             connected = false
             out = null
-            Notif.update(this, 2, "Relay client", "Baglanti yok")
+            Notif.update(this, 2, "Relay client", authError ?: "Baglanti yok")
             onEvent?.invoke(msg("_state", "ok" to false))
-            Thread.sleep(3000)
+            Thread.sleep(wait)
         }
     }
 
+    /** Sunucunun nonce'unu paylasilan anahtarla imzalar. Bkz. ServerService.handshake. */
+    private fun handshake(s: Socket, br: BufferedReader, w: PrintWriter): Boolean {
+        s.soTimeout = 10000
+        val hello = JSONObject(br.readLine() ?: return false)
+        if (hello.optString("t") != "hello") return false
+
+        val key = Prefs.key(this)
+        if (key.isBlank()) {
+            authError = "Anahtar girilmedi"
+            return false
+        }
+
+        w.println(
+            msg("auth", "v" to PROTO, "mac" to Auth.mac(key, hello.optString("nonce"))).toString()
+        )
+        w.flush()
+
+        val reply = JSONObject(br.readLine() ?: return false)
+        if (reply.optString("t") != "ready") {
+            authError = when (reply.optString("reason")) {
+                "anahtar" -> "Anahtar hatali"
+                "surum" -> "Protokol surumu uyusmuyor"
+                else -> "Sunucu reddetti"
+            }
+            return false
+        }
+
+        // Sunucu yeniden kurulduysa gunlugu sifirdan basliyor; biz ilerideysek geri sar.
+        if (reply.optLong("seq") < Prefs.seq(this)) Prefs.setSeq(this, 0)
+
+        s.soTimeout = 0
+        return true
+    }
+
     private fun dispatch(o: JSONObject) {
+        // Gunlukten gelen her olayin sira numarasi var; nerede kaldigimizi buradan biliyoruz.
+        o.optLong("seq").takeIf { it > 0 }?.let { Prefs.setSeq(this, it) }
+
         when (o.optString("t")) {
             "ping" -> return
             "sms_in" -> {

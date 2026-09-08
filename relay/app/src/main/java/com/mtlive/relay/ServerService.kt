@@ -32,7 +32,9 @@ class ServerService : Service() {
     override fun onCreate() {
         super.onCreate()
         Notif.init(this)
-        startForeground(1, Notif.ongoing(this, "Relay server", "Port $PORT"))
+        Journal.ensure(this)
+        Prefs.orCreateKey(this)
+        startForeground(1, Notif.ongoing(this, "Relay server", "Port ${Prefs.port(this)}"))
 
         wifiLock = applicationContext.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "relay:w")
@@ -46,7 +48,7 @@ class ServerService : Service() {
         thread {
             while (running) {
                 Thread.sleep(20000)
-                Bus.push(msg("ping"))
+                Bus.volatilePush(msg("ping"))
             }
         }
     }
@@ -54,7 +56,7 @@ class ServerService : Service() {
     private fun accept() {
         while (running) {
             try {
-                server = ServerSocket(PORT)
+                server = ServerSocket(Prefs.port(this))
                 while (running) {
                     val s = server!!.accept()
                     thread { handle(s) }
@@ -73,15 +75,19 @@ class ServerService : Service() {
         sock.keepAlive = true
         val out = PrintWriter(OutputStreamWriter(sock.getOutputStream(), "UTF-8"))
         val br = BufferedReader(InputStreamReader(sock.getInputStream(), "UTF-8"))
-        Bus.add(out)
+        val peer = Bus.Peer(out)
         try {
+            if (!handshake(sock, br, peer)) return
+            Bus.add(peer)
+            status()
             while (running) {
                 val l = br.readLine() ?: break
-                if (l.isNotBlank()) cmd(JSONObject(l))
+                if (l.isNotBlank()) cmd(peer, JSONObject(l))
             }
         } catch (e: Exception) {
         } finally {
-            Bus.remove(out)
+            Bus.remove(peer)
+            status()
             try {
                 sock.close()
             } catch (ignored: Exception) {
@@ -89,25 +95,68 @@ class ServerService : Service() {
         }
     }
 
-    private fun cmd(o: JSONObject) {
+    /**
+     * Sunucu nonce yollar, istemci paylasilan anahtarla imzalar.
+     * Anahtar agdan gecmez. Yanlis imza veya surum uyusmazliginda baglanti kapanir.
+     */
+    private fun handshake(sock: Socket, br: BufferedReader, peer: Bus.Peer): Boolean {
+        // El sikismanin takilip soket sizdirmasini onlemek icin kisa zaman asimi.
+        sock.soTimeout = 10000
+        val nonce = Auth.nonce()
+        peer.write(msg("hello", "v" to PROTO, "nonce" to nonce).toString())
+
+        val line = br.readLine() ?: return false
+        val o = try {
+            JSONObject(line)
+        } catch (e: Exception) {
+            return false
+        }
+
+        if (o.optString("t") != "auth" || o.optInt("v") != PROTO) {
+            peer.write(msg("denied", "reason" to "surum").toString())
+            return false
+        }
+        if (!Auth.equal(o.optString("mac"), Auth.mac(Prefs.key(this), nonce))) {
+            peer.write(msg("denied", "reason" to "anahtar").toString())
+            return false
+        }
+
+        peer.authed = true
+        peer.write(msg("ready", "seq" to Journal.current()).toString())
+        sock.soTimeout = 0
+        return true
+    }
+
+    private fun cmd(peer: Bus.Peer, o: JSONObject) {
         try {
             when (o.optString("t")) {
                 "send_sms" -> sendSms(o.getString("to"), o.getString("body"))
-                "sync" -> Bus.push(
-                    msg("backlog", "items" to backlog(o.optLong("since", 0)))
+
+                // Istemci bagli degilken biriken olaylari kaldigi yerden ister.
+                "resume" -> Journal.since(o.optLong("since", 0))
+                    .forEach { peer.write(it.toString()) }
+
+                // SMS veritabanindan gecmis. Sadece isteyen istemciye doner.
+                "sync" -> peer.write(
+                    msg("backlog", "items" to backlog(o.optLong("since", 0))).toString()
                 )
             }
         } catch (e: Exception) {
-            Bus.push(msg("error", "detail" to (e.message ?: "hata")))
+            peer.write(msg("error", "detail" to (e.message ?: "hata")).toString())
         }
     }
+
+    private fun status() = Notif.update(
+        this, 1, "Relay server",
+        "Port ${Prefs.port(this)} - ${Bus.authedCount()} istemci"
+    )
 
     private fun sendSms(to: String, body: String) {
         val sm = Sms.manager(this)
         val parts = sm.divideMessage(body)
         if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, null, null)
         else sm.sendTextMessage(to, null, body, null, null)
-        Bus.push(msg("sms_out", "to" to to, "body" to body))
+        Bus.push(this, msg("sms_out", "to" to to, "body" to body))
     }
 
     private fun backlog(since: Long): JSONArray {
@@ -121,13 +170,16 @@ class ServerService : Service() {
                 ),
                 "${Telephony.Sms.DATE} > ?",
                 arrayOf(since.toString()),
-                "${Telephony.Sms.DATE} DESC LIMIT 100"
+                "${Telephony.Sms.DATE} DESC LIMIT 200"
             )?.use {
                 while (it.moveToNext()) {
+                    val addr = it.getString(0) ?: ""
                     arr.put(
                         JSONObject()
-                            .put("addr", it.getString(0) ?: "")
+                            .put("addr", addr)
+                            .put("name", Contacts.name(this, addr))
                             .put("body", it.getString(1) ?: "")
+                            .put("ts", it.getLong(2))
                             .put("out", it.getInt(3) == Telephony.Sms.MESSAGE_TYPE_SENT)
                     )
                 }

@@ -56,20 +56,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 var role by remember { mutableStateOf(Prefs.role(this)) }
-                when (role) {
-                    "" -> RolePicker { r ->
+                var keyed by remember { mutableStateOf(Prefs.key(this).isNotBlank()) }
+
+                when {
+                    role.isBlank() -> RolePicker { r ->
                         Prefs.setRole(this, r)
                         role = r
-                        startForegroundService(
-                            Intent(
-                                this,
-                                if (r == "server") ServerService::class.java
-                                else ClientService::class.java
-                            )
+                        // Istemci once anahtari girmeli, servisi ondan sonra baslatiyoruz.
+                        if (r == "server") startForegroundService(
+                            Intent(this, ServerService::class.java)
                         )
                     }
 
-                    "server" -> ServerUi()
+                    role == "server" -> ServerUi(this)
+
+                    !keyed -> KeyEntry { k ->
+                        Prefs.setKey(this, k)
+                        keyed = true
+                        startForegroundService(Intent(this, ClientService::class.java))
+                    }
+
                     else -> ClientUi()
                 }
             }
@@ -95,12 +101,54 @@ fun RolePicker(pick: (String) -> Unit) {
 }
 
 @Composable
-fun ServerUi() {
+fun ServerUi(ctx: android.content.Context) {
+    // Anahtar servis baslarken uretiliyor; kullanici bunu ikinci telefona yazacak.
+    var key by remember { mutableStateOf(Prefs.orCreateKey(ctx)) }
+
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Spacer(Modifier.height(48.dp))
         Text("Server aktif", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
-        Text("Hotspot acik kalmali. Port $PORT dinleniyor.")
+        Text("Hotspot acik kalmali. Port ${Prefs.port(ctx)} dinleniyor.")
+
+        Spacer(Modifier.height(24.dp))
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Eslesme anahtari")
+                Text(key, style = MaterialTheme.typography.headlineMedium)
+                Spacer(Modifier.height(8.dp))
+                Text("Bu anahtari ikinci telefona yaz. Anahtar agdan gecmez.")
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Button({
+            // Yeni anahtar eski istemcileri disarida birakir, yeniden eslesmek gerekir.
+            key = Auth.newKey().also { Prefs.setKey(ctx, it) }
+        }) { Text("Yeni anahtar uret") }
+    }
+}
+
+@Composable
+fun KeyEntry(done: (String) -> Unit) {
+    var k by remember { mutableStateOf("") }
+
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Spacer(Modifier.height(48.dp))
+        Text("Eslesme anahtari", style = MaterialTheme.typography.headlineSmall)
+        Text("Eski telefonda gorunen 8 karakterlik anahtari gir.")
+        OutlinedTextField(
+            k, { k = it.uppercase() }, Modifier.fillMaxWidth(),
+            label = { Text("Anahtar") }, singleLine = true
+        )
+        Button(
+            { if (k.isNotBlank()) done(k) },
+            Modifier.fillMaxWidth(),
+            enabled = Auth.normalize(k).length >= 8
+        ) { Text("Baglan") }
     }
 }
 
@@ -140,7 +188,7 @@ fun ClientUi() {
 
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Spacer(Modifier.height(32.dp))
-        Text(if (ok) "Bagli" else "Baglanti yok")
+        Text(if (ok) "Bagli" else ClientService.authError ?: "Baglanti yok")
 
         call?.let { c ->
             Card(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
