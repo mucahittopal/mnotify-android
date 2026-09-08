@@ -34,6 +34,10 @@
     <!-- Çağrı bildiriminin ekran kapalıyken açılabilmesi için. İzin
          verilmezse sistem yüksek öncelikli bildirime düşürür. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+
+    <!-- Ekran kapalıyken bağlantının ayakta kalması için pil optimizasyonu
+         muafiyeti isteniyor; kullanıcı onaylamazsa uygulama yine çalışır. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 

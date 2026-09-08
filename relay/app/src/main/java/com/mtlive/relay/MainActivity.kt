@@ -1,9 +1,14 @@
 package com.mtlive.relay
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -81,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -97,8 +103,9 @@ class MainActivity : ComponentActivity() {
 
         perms = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
-        ) {}
-        Prefs.role(this).takeIf { it.isNotBlank() }?.let { ask(it) }
+        ) { askBatteryExemption() }
+
+        ask()
         ensureService()
 
         setContent {
@@ -111,7 +118,6 @@ class MainActivity : ComponentActivity() {
                         Prefs.setRole(this, r)
                         role = r
                         keyed = Prefs.key(this).isNotBlank()
-                        ask(r)
                         // İstemci önce anahtarı girmeli, servisi ondan sonra başlatıyoruz.
                         if (r == "server") startForegroundService(
                             Intent(this, ServerService::class.java)
@@ -150,19 +156,14 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * İstemcinin SMS ve çağrı izinlerine ihtiyacı yok - işi sunucu yapıyor.
-     * Her cihazdan yalnızca rolünün gerektirdiği izinler isteniyor.
+     * Açılışta eksik olan bütün izinler isteniyor, rol ayrımı yapılmadan.
+     *
+     * Rol ayarlardan değiştirilebildiği için role göre istemek, sunucuya
+     * geçildiğinde izinlerin eksik kalmasına yol açıyordu. Zaten verilmiş
+     * izinler listeden düşürülüyor, yani her açılışta diyalog çıkmıyor.
      */
-    private fun ask(role: String) {
-        val list = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            list += Manifest.permission.POST_NOTIFICATIONS
-        }
-        // Hotspot kapalıyken RFCOMM'a düşmek için; iki rol de kullanıyor.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            list += Manifest.permission.BLUETOOTH_CONNECT
-        }
-        if (role == "server") list += listOf(
+    private fun ask() {
+        val want = mutableListOf(
             Manifest.permission.RECEIVE_SMS,
             Manifest.permission.READ_SMS,
             Manifest.permission.SEND_SMS,
@@ -170,9 +171,37 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.READ_CALL_LOG,
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.ANSWER_PHONE_CALLS,
-            Manifest.permission.CALL_PHONE
+            Manifest.permission.CALL_PHONE,
+            Manifest.permission.CAMERA
         )
-        perms.launch(list.toTypedArray())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            want += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            want += Manifest.permission.BLUETOOTH_CONNECT
+        }
+
+        val missing = want.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) askBatteryExemption() else perms.launch(missing.toTypedArray())
+    }
+
+    /**
+     * Pil optimizasyonu muafiyeti. Ekran kapalıyken bağlantının ayakta kalması
+     * için izinler kadar önemli; muaf değilken sistem servisi kısıtlıyor.
+     */
+    private fun askBatteryExemption() {
+        val pm = getSystemService(PowerManager::class.java) ?: return
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        runCatching {
+            @SuppressLint("BatteryLife")
+            val i = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(i)
+        }
     }
 }
 

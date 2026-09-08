@@ -5,6 +5,7 @@ import android.app.Service
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -14,6 +15,13 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Collections
 import kotlin.concurrent.thread
+
+/**
+ * Sunucu 20 saniyede bir nabız yolluyor. İki nabız üst üste kaçarsa bağlantı
+ * ölü sayılıp yeniden kuruluyor; bu, sessizce ölmüş bir soketin fark edilmesi
+ * için geçen en kötü süreyi de belirliyor.
+ */
+private const val IDLE_MS = 45_000
 
 class ClientService : Service() {
 
@@ -66,6 +74,7 @@ class ClientService : Service() {
     @Volatile
     private var running = true
     private var wake: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var lastHost = ""
 
     // Bluetooth menzil dışındayken boşuna denememek için geri çekilme sayacı.
@@ -87,6 +96,15 @@ class ClientService : Service() {
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "relay:c")
             .apply { acquire() }
+
+        // PARTIAL_WAKE_LOCK yalnızca CPU'yu ayakta tutuyor, WiFi radyosunu
+        // tutmuyor. Ekran kapanınca güç tasarrufu devreye girip bağlantı
+        // düşüyordu - istemcinin tek işi dinlemek olduğu için bu ölümcül.
+        @Suppress("DEPRECATION")
+        wifiLock = applicationContext.getSystemService(WifiManager::class.java)
+            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "relay:cw")
+            ?.apply { setReferenceCounted(false) }
+
         thread { loop() }
     }
 
@@ -118,6 +136,8 @@ class ClientService : Service() {
             connected = false
             out = null
             serverStatus = null
+            // Kopukken de radyo açık kalmalı, yoksa yeniden bağlanamıyor.
+            syncWifiLock(true)
             Notif.update(this, 2, "Relay istemci", authError ?: "Bağlantı yok")
             onEvent?.invoke(msg("_state", "ok" to false))
             Thread.sleep(wait)
@@ -236,8 +256,17 @@ class ClientService : Service() {
         return null
     }
 
+    /** WiFi kilidi yalnızca TCP taşıyıcısı kullanılırken gerekli. */
+    private fun syncWifiLock(need: Boolean) {
+        val l = wifiLock ?: return
+        runCatching {
+            if (need && !l.isHeld) l.acquire() else if (!need && l.isHeld) l.release()
+        }
+    }
+
     /** El sıkışma bittikten sonraki asıl oturum. Bağlantı kopana kadar bloklar. */
     private fun session(link: Link) {
+        syncWifiLock(link.kind == "wifi")
         out = link.writer
         connected = true
         authError = null
@@ -256,8 +285,21 @@ class ClientService : Service() {
         )
         send(msg("contacts_sync"))
 
+        // Okuma zaman aşımı olmadan yarı açık soket üzerinde readLine() sonsuza
+        // kadar blokluyordu: WiFi uykuya dalıp bağlantı sessizce ölünce servis
+        // kendini hâlâ bağlı sanıyor, olay gelmiyor, yeniden bağlanma da hiç
+        // tetiklenmiyordu. TCP keepalive varsayılanı saatler sürdüğü için
+        // kurtarmıyor. Sunucunun 20 saniyelik nabzı bu yüzden var.
+        link.timeout(IDLE_MS)
         while (running) {
-            val l = link.reader.readLine() ?: break
+            val l = try {
+                link.reader.readLine()
+            } catch (e: Exception) {
+                // Zaman aşımı da dahil: bu bağlantı ölü, dışarıda yeniden kurulur.
+                null
+            } ?: break
+
+            link.timeout(IDLE_MS)
             if (l.isNotBlank()) dispatch(JSONObject(l))
         }
     }
@@ -300,7 +342,6 @@ class ClientService : Service() {
         // Sunucu yeniden kurulduysa günlüğü sıfırdan başlıyor; biz ilerideysek geri sar.
         if (reply.optLong("seq") < Prefs.seq(this)) Prefs.setSeq(this, 0)
 
-        link.timeout(0)
         return true
     }
 
@@ -391,6 +432,7 @@ class ClientService : Service() {
 
     override fun onDestroy() {
         running = false
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
         wake?.release()
         super.onDestroy()
     }

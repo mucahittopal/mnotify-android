@@ -194,7 +194,16 @@ istemci varken alınır; Bluetooth istemcisi veya hiç istemci yokken bırakıl�
 `Prefs.setHost()` ile sabitlenebilir.
 
 **Ayakta kalma:** her iki servis de foreground service olarak çalışır ve
-`PARTIAL_WAKE_LOCK` alır. Sunucu ayrıca `WIFI_MODE_FULL_HIGH_PERF` kilidi tutar
+`PARTIAL_WAKE_LOCK` alır. İstemci ayrıca bir **WiFi kilidi** tutar —
+`PARTIAL_WAKE_LOCK` yalnızca CPU'yu ayakta tutuyor, radyoyu tutmuyor.
+
+**Ölü bağlantı tespiti.** El sıkışmadan sonra okumanın zaman aşımı olmadığında,
+WiFi uykuya dalıp soket yarı açık kaldığında `readLine()` sonsuza kadar
+blokluyordu: servis kendini hâlâ bağlı sanıyor, olay gelmiyor ve yeniden
+bağlanma hiç tetiklenmiyordu. TCP keepalive varsayılanı saatler sürdüğü için
+kurtarmıyor. İstemci artık 45 saniyelik boşta kalma zaman aşımı uyguluyor
+(sunucunun 20 saniyelik nabzının iki katı); süre dolarsa bağlantı ölü sayılıp
+yeniden kuruluyor. Bu arada kaçan olaylar kaybolmaz, `resume` ile gelir. Sunucu ayrıca `WIFI_MODE_FULL_HIGH_PERF` kilidi tutar
 ve 20 saniyede bir `status` göndererek soketin ölmesini engeller. Bu mesaj aynı
 zamanda sunucu telefonun pil seviyesini ve sinyal gücünü taşır; istemci bunu
 bildirim satırında ve arayüzde gösterir.
@@ -449,6 +458,17 @@ adb shell pm clear com.mtlive.relay
 | `POST_NOTIFICATIONS` | Client | Android 13+ bildirim |
 | `RECEIVE_BOOT_COMPLETED` | İkisi | Yeniden başlatmada otomatik açılış |
 
+## İzin akışı
+
+Uygulama açılışında **eksik olan bütün izinler** isteniyor, rol ayrımı
+yapılmadan. Rol ayarlardan değiştirilebildiği için role göre istemek, sunucuya
+geçildiğinde izinlerin eksik kalmasına yol açıyordu. Zaten verilmiş izinler
+listeden düşürülür, yani her açılışta diyalog çıkmaz.
+
+Ardından **pil optimizasyonu muafiyeti** isteniyor; ekran kapalıyken bağlantının
+ayakta kalması için izinler kadar önemli. Kullanıcı reddederse uygulama yine
+çalışır, yalnızca sistem servisi daha agresif kısıtlayabilir.
+
 ## Bilinen sınırlar
 
 - **Çağrı sesi aktarılmıyor.** Gerekçe yukarıda.
@@ -457,6 +477,9 @@ adb shell pm clear com.mtlive.relay
   yalnızca relay arayüzünde görünür, eski telefonun kendi mesaj uygulamasında
   görünmez.
 - **MMS desteklenmiyor.** Sadece metin SMS.
+- **Ekran kapalıyken bildirim gecikebilir.** Bağlantı sessizce ölürse fark
+  edilmesi en kötü 45 saniye sürer; mesaj kaybolmaz ama bildirimi o kadar
+  gecikebilir.
 - **Aynı WiFi ağında router istemcileri ayırmamalı.** Bazı router'larda açık
   olan "AP isolation" ayarı cihazların birbirine erişmesini engeller; o durumda
   hotspot ya da Bluetooth kullanmak gerekir.
