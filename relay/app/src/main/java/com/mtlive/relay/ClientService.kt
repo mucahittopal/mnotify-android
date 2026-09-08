@@ -44,7 +44,6 @@ class ClientService : Service() {
 
     @Volatile
     private var running = true
-    private var n = 100
     private var wake: PowerManager.WakeLock? = null
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -160,16 +159,35 @@ class ClientService : Service() {
 
         when (o.optString("t")) {
             "ping" -> return
+
             "sms_in" -> {
-                log.add(o)
-                Notif.sms(
-                    this, n++,
-                    o.optString("name").ifBlank { o.optString("from") },
-                    o.optString("body")
+                val chat = Chats.add(
+                    o.optString("from"), o.optString("name"),
+                    o.optString("body"), false, o.optLong("ts")
                 )
+                Notif.chat(this, chat)
             }
 
-            "sms_out", "backlog", "error" -> log.add(o)
+            // Kendi gonderdigimizin sunucudan donen kopyasi. Bildirim acmayiz.
+            "sms_out" -> Chats.add(
+                o.optString("to"), "", o.optString("body"), true, o.optLong("ts")
+            )
+
+            // Baglanti kurulunca gelen SMS gecmisi. Bildirim acmaz, sadece doldurur.
+            "backlog" -> o.optJSONArray("items")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val e = a.optJSONObject(i) ?: continue
+                    Chats.add(
+                        e.optString("addr"), e.optString("name"),
+                        e.optString("body"), e.optBoolean("out"), e.optLong("ts")
+                    )
+                }
+            }
+
+            "error" -> {
+                log.add(o)
+                Notif.alert(this, "Relay hatasi", o.optString("detail"))
+            }
             "call" -> {
                 val state = o.optString("state")
                 if (state == "IDLE") Notif.clearCall(this)

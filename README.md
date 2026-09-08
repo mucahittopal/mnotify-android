@@ -57,6 +57,8 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Yeniden başlatmada otomatik açılma | ✅ |
 | Paylaşılan anahtarla kimlik doğrulama | ✅ |
 | İstemci bağlı değilken mesajları biriktirme | ✅ |
+| Bildirimden hızlı cevap yazma | ✅ |
+| Konuşma bazlı gruplanmış mesaj listesi | ✅ |
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
 | Uzaktan çağrı cevaplama ve kapatma | ✅ |
 | Uzaktan arama başlatma | ✅ |
@@ -266,6 +268,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 **Eski telefon (SERVER)** — uygulamayı aç, "Eski telefon (SIM var)" seç.
+Ekranda 8 karakterlik bir **eşleşme anahtarı** görünecek; bunu not al.
 
 ```bash
 PKG=com.mtlive.relay
@@ -279,7 +282,9 @@ adb shell settings put global soft_ap_timeout_enabled 0
 
 Hotspot'u aç ve açık bırak.
 
-**Yeni telefon (CLIENT)** — hotspot'a bağlan, uygulamayı aç, "S24 (SIM yok)" seç.
+**Yeni telefon (CLIENT)** — hotspot'a bağlan, uygulamayı aç, "S24 (SIM yok)" seç,
+eski telefondaki anahtarı gir. Anahtar tutmazsa sunucu bağlantıyı kapatır ve
+istemci "Anahtar hatali" yazar.
 
 ```bash
 PKG=com.mtlive.relay
@@ -347,8 +352,8 @@ adb shell pm clear com.mtlive.relay
 - [x] Paylaşılan anahtarla el sıkışma (kimlik doğrulama)
 - [x] Uzaktan çağrı cevaplama ve kapatma (`ANSWER_PHONE_CALLS` + `TelecomManager`)
 - [x] Uzaktan arama başlatma (`placeCall`)
-- [ ] Konuşma bazlı gruplanmış mesaj listesi
-- [ ] Bildirimden hızlı cevap (`RemoteInput`)
+- [x] Konuşma bazlı gruplanmış mesaj listesi
+- [x] Bildirimden hızlı cevap (`RemoteInput`)
 - [ ] Pil seviyesi ve sinyal gücü senkronizasyonu
 
 **Orta vadeli**
@@ -357,7 +362,7 @@ adb shell pm clear com.mtlive.relay
 - [ ] Çoklu istemci desteği (tablet ve telefon aynı anda)
 - [ ] Rehber senkronizasyonu
 - [x] Sunucu tarafında mesaj kuyruğu (istemci bağlı değilken biriktirme)
-- [ ] Ayarlar ekranı (port, host, geçmiş süresi)
+- [x] Ayarlar ekranı (port, host, geçmiş süresi)
 
 **Uzun vadeli ve araştırma**
 
@@ -377,7 +382,8 @@ adb shell pm clear com.mtlive.relay
     │   └── src/main/
     │       ├── AndroidManifest.xml
     │       ├── java/com/mtlive/relay/
-    │       │   ├── Core.kt          Prefs, Bus, Sms, Contacts, Notif
+    │       │   ├── Core.kt          Prefs, Auth, Journal, Bus, Notif
+    │       │   ├── Chats.kt         istemcide konuşma bazlı mesaj deposu
     │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver
     │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
@@ -402,7 +408,9 @@ adb shell pm clear com.mtlive.relay
 | Kuyruk davranışı | `Core.kt` → `Journal` |
 | Yeni telefon olayı yakalamak | `Receivers.kt` + manifest `<receiver>` |
 | Bildirim görünümü | `Core.kt` → `Notif` |
+| Konuşma gruplama / tekrar eleme | `Chats.kt` |
 | Arayüz | `MainActivity.kt` → `ClientUi()` |
+| Ayarlar | `MainActivity.kt` → `SettingsUi()` |
 | Bağlantı davranışı | `ClientService.loop()` |
 
 ## Notlar

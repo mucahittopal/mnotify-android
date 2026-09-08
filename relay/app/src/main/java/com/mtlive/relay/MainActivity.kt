@@ -1,15 +1,21 @@
 package com.mtlive.relay
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,14 +31,22 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
@@ -119,7 +133,7 @@ fun RolePicker(pick: (String) -> Unit) {
 }
 
 @Composable
-fun ServerUi(ctx: android.content.Context) {
+fun ServerUi(ctx: Context) {
     // Anahtar servis baslarken uretiliyor; kullanici bunu ikinci telefona yazacak.
     var key by remember { mutableStateOf(Prefs.orCreateKey(ctx)) }
 
@@ -170,115 +184,265 @@ fun KeyEntry(done: (String) -> Unit) {
     }
 }
 
+
+/**
+ * Istemci arayuzu. Iki kademe: konusma listesi ve tek konusma.
+ *
+ * [Chats] gozlemlenebilir bir yapi degil; servisten olay geldikce [tick]
+ * artiyor ve turetilen listeler yeniden hesaplaniyor. Olaylar soket
+ * thread'inden geldigi icin ana thread'e post ediliyor.
+ */
 @Composable
 fun ClientUi() {
-    var items by remember { mutableStateOf(ClientService.log.toList()) }
-    var call by remember { mutableStateOf<JSONObject?>(null) }
+    val ctx = LocalContext.current
+    val main = remember { Handler(Looper.getMainLooper()) }
+    var tick by remember { mutableIntStateOf(0) }
     var ok by remember { mutableStateOf(ClientService.connected) }
-    var to by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
+    var call by remember { mutableStateOf<JSONObject?>(null) }
+    var open by remember { mutableStateOf<String?>(null) }
+    var settings by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         ClientService.onEvent = { o ->
-            when (o.optString("t")) {
-                "_state" -> ok = o.optBoolean("ok")
-                "call" -> call = if (o.optString("state") == "IDLE") null else o
-                "backlog" -> {
-                    val a = o.optJSONArray("items")
-                    if (a != null) {
-                        items = (a.length() - 1 downTo 0).map {
-                            val e = a.getJSONObject(it)
-                            msg(
-                                if (e.optBoolean("out")) "sms_out" else "sms_in",
-                                "from" to e.optString("addr"),
-                                "to" to e.optString("addr"),
-                                "body" to e.optString("body")
-                            )
-                        } + items
-                    }
+            main.post {
+                when (o.optString("t")) {
+                    "_state" -> ok = o.optBoolean("ok")
+                    "call" -> call = if (o.optString("state") == "IDLE") null else o
                 }
-
-                else -> items = items + o
+                tick++
             }
         }
         onDispose { ClientService.onEvent = null }
     }
 
+    if (settings) {
+        SettingsUi(ctx) { settings = false }
+        return
+    }
+
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Spacer(Modifier.height(32.dp))
-        Text(if (ok) "Bagli" else ClientService.authError ?: "Baglanti yok")
 
-        call?.let { c ->
-            val ringing = c.optString("state") == "RINGING"
-            Card(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(
-                        when (c.optString("state")) {
-                            "RINGING" -> "Gelen cagri"
-                            "DIALING" -> "Araniyor"
-                            else -> "Gorusme suruyor"
-                        }
-                    )
-                    Text(
-                        c.optString("name")
-                            .ifBlank { c.optString("number").ifBlank { "Bilinmeyen" } },
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    // Cagri diger telefonda acilir; ses bu cihaza gelmez.
-                    Text("Ses eski telefonda kalir, konusmak icin onu al.")
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (ringing) Button({
-                            ClientService.send(msg("call_answer"))
-                        }) { Text("Cevapla") }
-                        Button({
-                            ClientService.send(msg("call_hangup"))
-                            call = null
-                        }) { Text(if (ringing) "Reddet" else "Kapat") }
-                    }
-                }
-            }
-        }
-
-        LazyColumn(Modifier.weight(1f), reverseLayout = true) {
-            items(items.reversed()) { o ->
-                val outgoing = o.optString("t") == "sms_out"
-                ListItem(
-                    overlineContent = {
-                        Text(
-                            if (outgoing) "-> " + o.optString("to")
-                            else "<- " + o.optString("name").ifBlank { o.optString("from") }
-                        )
-                    },
-                    headlineContent = { Text(o.optString("body")) }
-                )
-                HorizontalDivider()
-            }
-        }
-
-        OutlinedTextField(
-            to, { to = it }, Modifier.fillMaxWidth(),
-            label = { Text("Numara") }, singleLine = true
-        )
-        OutlinedTextField(
-            body, { body = it }, Modifier.fillMaxWidth(),
-            label = { Text("Mesaj") }
-        )
         Row(
-            Modifier.padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Button({
-                if (to.isNotBlank() && body.isNotBlank()) {
-                    ClientService.send(msg("send_sms", "to" to to, "body" to body))
-                    body = ""
-                }
-            }) { Text("Gonder") }
-            // Arama eski telefonda baslar, ses orada kalir.
-            Button({
-                if (to.isNotBlank()) ClientService.send(msg("call_dial", "number" to to))
-            }) { Text("Ara") }
+            Text(if (ok) "Bagli" else ClientService.authError ?: "Baglanti yok")
+            TextButton({ settings = true }) { Text("Ayarlar") }
+        }
+
+        call?.let { c -> CallCard(c) { call = null } }
+
+        val current = open
+        if (current == null) {
+            ChatList(
+                chats = remember(tick) { Chats.all() },
+                onOpen = { open = it },
+                onNew = { open = "" }
+            )
+        } else {
+            ChatThread(
+                key = current,
+                chat = remember(tick, current) { Chats.get(current) },
+                onBack = { open = null },
+                onSent = { tick++ }
+            )
         }
     }
 }
+
+@Composable
+private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
+    val ringing = c.optString("state") == "RINGING"
+    Card(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                when (c.optString("state")) {
+                    "RINGING" -> "Gelen cagri"
+                    "DIALING" -> "Araniyor"
+                    else -> "Gorusme suruyor"
+                }
+            )
+            Text(
+                c.optString("name")
+                    .ifBlank { c.optString("number").ifBlank { "Bilinmeyen" } },
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Spacer(Modifier.height(8.dp))
+            // Cagri diger telefonda acilir, ses bu cihaza gelmez.
+            Text("Ses eski telefonda kalir, konusmak icin onu al.")
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (ringing) Button({
+                    ClientService.send(msg("call_answer"))
+                }) { Text("Cevapla") }
+                Button({
+                    ClientService.send(msg("call_hangup"))
+                    dismiss()
+                }) { Text(if (ringing) "Reddet" else "Kapat") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ChatList(
+    chats: List<Chats.Chat>,
+    onOpen: (String) -> Unit,
+    onNew: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Konusmalar", style = MaterialTheme.typography.titleMedium)
+        Button(onNew) { Text("Yeni") }
+    }
+
+    if (chats.isEmpty()) {
+        Text("Henuz mesaj yok.")
+        return
+    }
+
+    LazyColumn(Modifier.weight(1f)) {
+        items(chats, key = { Chats.key(it.addr) }) { chat ->
+            ListItem(
+                headlineContent = { Text(chat.title) },
+                supportingContent = {
+                    chat.last?.let {
+                        Text(
+                            (if (it.out) "-> " else "") + it.body,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                trailingContent = { chat.last?.let { Text(clock(it.ts)) } },
+                modifier = Modifier.clickable { onOpen(Chats.key(chat.addr)) }
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+/** key bos ise yeni konusma: numara elle girilir. */
+@Composable
+private fun ColumnScope.ChatThread(
+    key: String,
+    chat: Chats.Chat?,
+    onBack: () -> Unit,
+    onSent: () -> Unit
+) {
+    var to by remember(key) { mutableStateOf(chat?.addr ?: "") }
+    var body by remember(key) { mutableStateOf("") }
+
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TextButton(onBack) { Text("< Geri") }
+        Text(chat?.title ?: "Yeni mesaj", style = MaterialTheme.typography.titleMedium)
+        TextButton({
+            if (to.isNotBlank()) ClientService.send(msg("call_dial", "number" to to))
+        }) { Text("Ara") }
+    }
+
+    LazyColumn(Modifier.weight(1f), reverseLayout = true) {
+        items(chat?.lines.orEmpty().reversed()) { line ->
+            ListItem(
+                overlineContent = {
+                    Text((if (line.out) "Ben" else chat?.title.orEmpty()) + "  " + clock(line.ts))
+                },
+                headlineContent = { Text(line.body) }
+            )
+            HorizontalDivider()
+        }
+    }
+
+    // Mevcut konusmada numara sabit, yeni mesajda kullanici giriyor.
+    if (chat == null) OutlinedTextField(
+        to, { to = it }, Modifier.fillMaxWidth(),
+        label = { Text("Numara") }, singleLine = true
+    )
+    OutlinedTextField(
+        body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Mesaj") }
+    )
+    Button({
+        if (to.isNotBlank() && body.isNotBlank()) {
+            ClientService.send(msg("send_sms", "to" to to, "body" to body))
+            // Sunucu sms_out ile onaylayacak ama ekranda hemen gorunsun.
+            Chats.add(to, "", body, true, System.currentTimeMillis())
+            body = ""
+            onSent()
+        }
+    }, Modifier.padding(top = 8.dp)) { Text("Gonder") }
+}
+
+/**
+ * Istemci ayarlari. Host, port ve anahtar degisikligi baglantiyi etkiledigi
+ * icin kaydedince servis yeniden baslatilir.
+ */
+@Composable
+fun SettingsUi(ctx: Context, onBack: () -> Unit) {
+    var host by remember { mutableStateOf(Prefs.host(ctx)) }
+    var port by remember { mutableStateOf(Prefs.port(ctx).toString()) }
+    var days by remember { mutableStateOf(Prefs.historyDays(ctx).toString()) }
+    var key by remember { mutableStateOf(Prefs.key(ctx)) }
+
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Spacer(Modifier.height(32.dp))
+        Text("Ayarlar", style = MaterialTheme.typography.headlineSmall)
+
+        OutlinedTextField(
+            host, { host = it }, Modifier.fillMaxWidth(),
+            label = { Text("Sunucu IP (bos = otomatik)") }, singleLine = true
+        )
+        OutlinedTextField(
+            port, { port = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
+            label = { Text("Port") }, singleLine = true
+        )
+        OutlinedTextField(
+            days, { days = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
+            label = { Text("Gecmis (gun)") }, singleLine = true
+        )
+        OutlinedTextField(
+            key, { key = it.uppercase() }, Modifier.fillMaxWidth(),
+            label = { Text("Eslesme anahtari") }, singleLine = true
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({
+                Prefs.setHost(ctx, host.trim())
+                Prefs.setPort(ctx, port.toIntOrNull()?.coerceIn(1, 65535) ?: DEFAULT_PORT)
+                Prefs.setHistoryDays(ctx, days.toIntOrNull()?.coerceIn(1, 90) ?: 3)
+                Prefs.setKey(ctx, key)
+                // Yeni ayarlarla baglanmasi icin dongunun bastan kurulmasi gerekiyor.
+                ctx.stopService(Intent(ctx, ClientService::class.java))
+                ctx.startForegroundService(Intent(ctx, ClientService::class.java))
+                onBack()
+            }) { Text("Kaydet") }
+            TextButton(onBack) { Text("Vazgec") }
+        }
+
+        Spacer(Modifier.height(24.dp))
+        Text("Rolu sifirlamak konusmalari ve anahtari da siler.")
+        Button({
+            ctx.stopService(Intent(ctx, ClientService::class.java))
+            Prefs.setRole(ctx, "")
+            Prefs.setKey(ctx, "")
+            Prefs.setSeq(ctx, 0)
+            Chats.clear()
+            (ctx as? Activity)?.recreate()
+        }) { Text("Rolu sifirla") }
+    }
+}
+
+private val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+private fun clock(ts: Long): String = if (ts <= 0) "" else hhmm.format(Date(ts))

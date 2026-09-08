@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import android.telephony.TelephonyManager
+import androidx.core.app.RemoteInput
 
 class SmsReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
@@ -63,6 +64,36 @@ class CallActionReceiver : BroadcastReceiver() {
                 Notif.clearCall(c)
             }
         }
+    }
+}
+
+/**
+ * Bildirimin icine yazilan hizli cevabi alir ve sunucuya gonderilmek uzere
+ * iletir. SMS'i asil gonderen taraf SIM'in takili oldugu telefon.
+ */
+class ReplyReceiver : BroadcastReceiver() {
+    companion object {
+        const val ACTION = "com.mtlive.relay.REPLY"
+        const val KEY = "reply_text"
+        const val ADDR = "addr"
+    }
+
+    override fun onReceive(c: Context, i: Intent) {
+        if (i.action != ACTION) return
+        val text = RemoteInput.getResultsFromIntent(i)
+            ?.getCharSequence(KEY)?.toString()?.trim().orEmpty()
+        val addr = i.getStringExtra(ADDR).orEmpty()
+        if (text.isBlank() || addr.isBlank()) return
+
+        if (!ClientService.connected) {
+            // Kuyruk yok: kullanici sessizce mesaj kaybettigini sanmasin.
+            Notif.alert(c, "Gonderilemedi", "Baglanti yok: $addr")
+            return
+        }
+
+        ClientService.send(msg("send_sms", "to" to addr, "body" to text))
+        // Sunucu sms_out ile geri bildirecek ama bildirimi hemen tazeliyoruz.
+        Notif.chat(c, Chats.add(addr, "", text, true, System.currentTimeMillis()))
     }
 }
 

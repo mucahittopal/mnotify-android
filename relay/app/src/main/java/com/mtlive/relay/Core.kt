@@ -12,6 +12,8 @@ import android.provider.ContactsContract
 import android.telephony.SmsManager
 import android.util.Base64
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import org.json.JSONObject
 import java.io.File
 import java.io.PrintWriter
@@ -255,6 +257,7 @@ object Notif {
     const val SMS_CH = "relay_sms"
     const val CALL_CH = "relay_call"
     const val ID_CALL = 50
+    const val ID_ALERT = 51
 
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -289,13 +292,66 @@ object Notif {
     fun update(c: Context, id: Int, t: String, s: String) =
         c.getSystemService(NotificationManager::class.java).notify(id, ongoing(c, t, s))
 
-    fun sms(c: Context, id: Int, who: String, body: String) =
+    /**
+     * Konusma bildirimi. MessagingStyle ile son mesajlar birlikte gorunur ve
+     * bildirimin icinden cevap yazilabilir (RemoteInput).
+     *
+     * Bildirim kimligi konusma basina sabit, boylece ayni kisiden gelen ikinci
+     * mesaj yeni bir bildirim acmak yerine mevcut olani gunceller.
+     */
+    fun chat(c: Context, chat: Chats.Chat) {
+        val me = Person.Builder().setName("Ben").build()
+        val them = Person.Builder().setName(chat.title).build()
+
+        val style = NotificationCompat.MessagingStyle(me)
+        // addMessage'da person null ise mesaj kullaniciya ait sayilir.
+        chat.lines.takeLast(8).forEach {
+            style.addMessage(it.body, it.ts, if (it.out) null else them)
+        }
+
+        val id = Chats.notifId(Chats.key(chat.addr))
+        val input = RemoteInput.Builder(ReplyReceiver.KEY).setLabel("Cevapla").build()
+
+        // RemoteInput sonucu doldurabilsin diye PendingIntent MUTABLE olmali.
+        val reply = PendingIntent.getBroadcast(
+            c, id,
+            Intent(c, ReplyReceiver::class.java)
+                .setAction(ReplyReceiver.ACTION)
+                .putExtra(ReplyReceiver.ADDR, chat.addr),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        )
+
         c.getSystemService(NotificationManager::class.java).notify(
             id,
             NotificationCompat.Builder(c, SMS_CH)
-                .setContentTitle(who)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setStyle(style)
+                .setSmallIcon(R.drawable.ic_stat_sms)
+                .setContentIntent(pi(c))
+                .setAutoCancel(true)
+                .addAction(
+                    NotificationCompat.Action.Builder(
+                        R.drawable.ic_stat_sms, "Cevapla", reply
+                    )
+                        .addRemoteInput(input)
+                        .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                        .setAllowGeneratedReplies(true)
+                        .build()
+                )
+                .build()
+        )
+    }
+
+    /**
+     * Sunucudan donen hatalar ve gonderilemeyen mesajlar icin. Ozellikle cagri
+     * kontrolu uretici katmanina takildiginda kullanici sessiz kalmasin diye.
+     */
+    fun alert(c: Context, title: String, text: String) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            ID_ALERT,
+            NotificationCompat.Builder(c, SMS_CH)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setSmallIcon(R.drawable.ic_stat_sms)
                 .setContentIntent(pi(c))
                 .setAutoCancel(true)
