@@ -376,13 +376,22 @@ private fun ColumnScope.ChatThread(
     OutlinedTextField(
         body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Mesaj") }
     )
+    var failed by remember(key) { mutableStateOf(false) }
+
+    if (failed) Text("Baglanti yok, mesaj gonderilemedi.")
+
     Button({
         if (to.isNotBlank() && body.isNotBlank()) {
-            ClientService.send(msg("send_sms", "to" to to, "body" to body))
-            // Sunucu sms_out ile onaylayacak ama ekranda hemen gorunsun.
-            Chats.add(to, "", body, true, System.currentTimeMillis())
-            body = ""
-            onSent()
+            // Baglanti yokken listeye eklemek mesaj gitmis izlenimi verirdi.
+            if (ClientService.send(msg("send_sms", "to" to to, "body" to body))) {
+                // Sunucu sms_out ile onaylayacak ama ekranda hemen gorunsun.
+                Chats.add(to, "", body, true, System.currentTimeMillis())
+                body = ""
+                failed = false
+                onSent()
+            } else {
+                failed = true
+            }
         }
     }, Modifier.padding(top = 8.dp)) { Text("Gonder") }
 }

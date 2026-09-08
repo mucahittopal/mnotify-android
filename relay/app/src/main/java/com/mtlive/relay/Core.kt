@@ -116,18 +116,20 @@ object Journal {
 
     private var file: File? = null
     private var seq = 0L
+    private var count = 0
 
     @Synchronized
     fun ensure(c: Context) {
         if (file != null) return
         val f = File(c.applicationContext.filesDir, "journal.jsonl")
         file = f
-        seq = try {
-            if (!f.exists()) 0L
-            else f.readLines().lastOrNull { it.isNotBlank() }
-                ?.let { JSONObject(it).optLong("seq", 0) } ?: 0L
+        try {
+            val lines = if (f.exists()) f.readLines().filter { it.isNotBlank() } else emptyList()
+            count = lines.size
+            seq = lines.lastOrNull()?.let { JSONObject(it).optLong("seq", 0) } ?: 0L
         } catch (e: Exception) {
-            0L
+            count = 0
+            seq = 0L
         }
     }
 
@@ -139,7 +141,10 @@ object Journal {
         o.put("seq", seq)
         try {
             f.appendText(o.toString() + "\n")
-            if (f.readLines().size > TRIM_AT) trim(f)
+            // Satir sayisi bellekte tutuluyor; her olayda dosyayi bastan okumak
+            // gelen her SMS icin gereksiz bir tam dosya taramasi demekti.
+            count++
+            if (count > TRIM_AT) trim(f)
         } catch (e: Exception) {
         }
         return seq
@@ -167,12 +172,14 @@ object Journal {
         } catch (e: Exception) {
         }
         seq = 0
+        count = 0
     }
 
     private fun trim(f: File) {
         try {
             val keep = f.readLines().filter { it.isNotBlank() }.takeLast(KEEP)
             f.writeText(keep.joinToString("\n", postfix = "\n"))
+            count = keep.size
         } catch (e: Exception) {
         }
     }
@@ -183,7 +190,16 @@ object Bus {
         @Volatile
         var authed = false
 
-        fun write(s: String) = synchronized(out) { out.println(s); out.flush() }
+        /**
+         * PrintWriter IOException firlatmaz, hatayi kendi icinde bayrakla tutar.
+         * Basari bu yuzden checkError() ile sorulur; aksi halde kopmus istemci
+         * listede kalir ve her olayda bosa yazilir.
+         */
+        fun write(s: String): Boolean = synchronized(out) {
+            out.println(s)
+            out.flush()
+            !out.checkError()
+        }
     }
 
     private val peers = Collections.synchronizedList(mutableListOf<Peer>())
@@ -217,11 +233,12 @@ object Bus {
             while (it.hasNext()) {
                 val p = it.next()
                 if (!p.authed) continue
-                try {
+                val ok = try {
                     p.write(s)
                 } catch (e: Exception) {
-                    it.remove()
+                    false
                 }
+                if (!ok) it.remove()
             }
         }
     }

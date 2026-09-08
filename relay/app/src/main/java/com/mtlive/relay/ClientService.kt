@@ -46,14 +46,20 @@ class ClientService : Service() {
         val log = Collections.synchronizedList(mutableListOf<JSONObject>())
         var onEvent: ((JSONObject) -> Unit)? = null
 
-        fun send(o: JSONObject) {
-            val w = out ?: return
+        /**
+         * Yazma arka planda olur; donen deger yalnizca acik bir soket olup
+         * olmadigini soyler. Cagiran taraf false gorurse kullaniciya haber
+         * vermeli, aksi halde mesaj sessizce kaybolur.
+         */
+        fun send(o: JSONObject): Boolean {
+            val w = out ?: return false
             thread {
                 try {
                     synchronized(w) { w.println(o.toString()); w.flush() }
                 } catch (ignored: Exception) {
                 }
             }
+            return true
         }
     }
 
