@@ -9,16 +9,16 @@ import org.junit.Test
 class AuthTest {
 
     @Test
-    fun `normalize bosluk ve harf buyuklugunu yutar`() {
-        // Kullanici anahtari elle yaziyor; iki tarafta ayni sonuca varmali.
+    fun `normalize boşluk ve harf büyüklüğünü yutar`() {
+        // Kullanıcı anahtarı elle yazıyor; iki tarafta aynı sonuca varmalı.
         assertEquals("ABCD2345", Auth.normalize(" abcd 2345 "))
         assertEquals("ABCD2345", Auth.normalize("AbCd2345"))
         assertEquals("", Auth.normalize("   "))
     }
 
     @Test
-    fun `uretilen anahtar karistirilan karakterleri icermez`() {
-        // I/O/0/1 alfabede yok, kullanici yanlis okumasin.
+    fun `üretilen anahtar karıştırılan karakterleri içermez`() {
+        // I/O/0/1 alfabede yok, kullanıcı yanlış okumasın.
         repeat(200) {
             val k = Auth.newKey()
             assertEquals(8, k.length)
@@ -27,38 +27,38 @@ class AuthTest {
     }
 
     @Test
-    fun `nonce her cagrida farkli`() {
+    fun `nonce her çağrıda farklı`() {
         val seen = (1..100).map { Auth.nonce() }.toSet()
         assertEquals(100, seen.size)
     }
 
     @Test
-    fun `ayni anahtar ve nonce ayni imzayi verir`() {
+    fun `aynı anahtar ve nonce aynı imzayı verir`() {
         val n = Auth.nonce()
         assertEquals(Auth.mac("ABCD2345", n), Auth.mac("ABCD2345", n))
     }
 
     @Test
-    fun `imza yazim farkliliklarina duyarsiz`() {
+    fun `imza yazım farklılıklarına duyarsız`() {
         val n = Auth.nonce()
-        // Istemci kucuk harf veya bosluklu girse de sunucuyla ayni imza cikmali.
+        // İstemci küçük harf veya boşluklu girse de sunucuyla aynı imza çıkmalı.
         assertEquals(Auth.mac("ABCD2345", n), Auth.mac(" abcd 2345 ", n))
     }
 
     @Test
-    fun `farkli anahtar farkli imza uretir`() {
+    fun `farklı anahtar farklı imza üretir`() {
         val n = Auth.nonce()
         assertNotEquals(Auth.mac("ABCD2345", n), Auth.mac("ABCD2346", n))
     }
 
     @Test
-    fun `farkli nonce farkli imza uretir`() {
-        // Kaydedilmis bir el sikismanin tekrar oynatilmasini bu engelliyor.
+    fun `farklı nonce farklı imza üretir`() {
+        // Kaydedilmiş bir el sıkışmanın tekrar oynatılmasını bu engelliyor.
         assertNotEquals(Auth.mac("ABCD2345", Auth.nonce()), Auth.mac("ABCD2345", Auth.nonce()))
     }
 
     @Test
-    fun `equal esit ve farkli durumlari ayirir`() {
+    fun `equal eşit ve farklı durumları ayırır`() {
         assertTrue(Auth.equal("abc", "abc"))
         assertFalse(Auth.equal("abc", "abd"))
         assertFalse(Auth.equal("abc", "abcd"))

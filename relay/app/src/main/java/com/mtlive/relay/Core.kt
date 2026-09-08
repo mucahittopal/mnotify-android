@@ -25,11 +25,11 @@ import javax.crypto.spec.SecretKeySpec
 
 const val DEFAULT_PORT = 8765
 
-/** Protokol surumu. Iki taraf esit degilse el sikisma reddedilir. */
+/** Protokol sürümü. İki taraf eşit degilse el sıkışma reddedilir. */
 const val PROTO = 1
 
 /**
- * RFCOMM servis kaydinin UUID'si. Sabit ve bu uygulamaya ozel; istemci eslesmis
+ * RFCOMM servis kaydının UUID'si. Sabit ve bu uygulamaya özel; istemci eşleşmiş
  * cihazlarda bu UUID'yi arayarak sunucuyu buluyor.
  */
 val RELAY_UUID: UUID = UUID.fromString("f47b8d20-7c3a-4e6f-9b21-5a0c1d3e8f42")
@@ -55,7 +55,7 @@ object Prefs {
     fun key(c: Context): String = p(c).getString("key", "") ?: ""
     fun setKey(c: Context, k: String) = p(c).edit().putString("key", Auth.normalize(k)).apply()
 
-    /** Sunucu tarafi: anahtar yoksa uret. Ilk ServerService baslangicinda cagrilir. */
+    /** Sunucu tarafi: anahtar yoksa üret. Ilk ServerService baslangicinda cagrilir. */
     @Synchronized
     fun orCreateKey(c: Context): String {
         val k = key(c)
@@ -65,45 +65,45 @@ object Prefs {
         return fresh
     }
 
-    /** Istemci tarafi: sunucudan alinan son olayin sira numarasi. */
+    /** İstemci tarafi: sunucudan alinan son olayın sıra numarası. */
     fun seq(c: Context): Long = p(c).getLong("seq", 0)
     fun setSeq(c: Context, v: Long) = p(c).edit().putLong("seq", v).apply()
 
     fun historyDays(c: Context): Int = p(c).getInt("days", 3)
     fun setHistoryDays(c: Context, v: Int) = p(c).edit().putInt("days", v).apply()
 
-    /** Hotspot kapaliyken Bluetooth RFCOMM'a dusulsun mu. */
+    /** Hotspot kapalıyken Bluetooth RFCOMM'a dusulsun mu. */
     fun bluetooth(c: Context): Boolean = p(c).getBoolean("bt", true)
     fun setBluetooth(c: Context, v: Boolean) = p(c).edit().putBoolean("bt", v).apply()
 
     /**
-     * En son basariyla baglanilan Bluetooth cihazinin adresi. Eslesmis cihaz
-     * listesi uzunsa her seferinde hepsini denemek dakikalar suruyor.
+     * En son başarıyla bağlanılan Bluetooth cihazının adresi. Eşleşmiş cihaz
+     * listesi uzunsa her seferinde hepsini denemek dakikalar sürüyor.
      */
     fun btDevice(c: Context): String = p(c).getString("btdev", "") ?: ""
     fun setBtDevice(c: Context, v: String) = p(c).edit().putString("btdev", v).apply()
 }
 
 /**
- * Paylasilan anahtarla challenge-response dogrulama. Anahtarin kendisi agdan
- * hic gecmez: sunucu rastgele bir nonce yollar, istemci HMAC-SHA256 ile imzalar.
+ * Paylaşılan anahtarla challenge-response doğrulama. Anahtarın kendisi ağdan
+ * hiç geçmez: sunucu rastgele bir nonce yollar, istemci HMAC-SHA256 ile imzalar.
  *
- * Bu sifreleme degil, trafik hala duz JSON. Amaci ayni agdaki yabanci bir
- * cihazin baglanip SMS gondermesini engellemek.
+ * Bu şifreleme değil, trafik hala düz JSON. Amacı aynı ağdaki yabancı bir
+ * cihazın bağlanıp SMS göndermesini engellemek.
  */
 object Auth {
     private val rnd = SecureRandom()
 
-    /** Kullanici elle yazacagi icin karistirilmayan alfabe: I, O, 0, 1 yok. */
+    /** Kullanıcı elle yazacagi için karistirilmayan alfabe: I, O, 0, 1 yok. */
     private const val ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
     fun newKey(): String = (1..8).map { ALPHA[rnd.nextInt(ALPHA.length)] }.joinToString("")
 
-    /** Bosluk ve harf buyuklugu farkini yut. Iki tarafta da ayni sekilde uygulanir. */
+    /** Bosluk ve harf buyuklugu farkini yut. İki tarafta da aynı sekilde uygulanir. */
     fun normalize(k: String): String = k.trim().replace(" ", "").uppercase()
 
     // java.util.Base64 API 26'dan beri var (minSdk 29). android.util.Base64
-    // yerine bunu kullanmak Auth'u saf JVM kodu yapiyor, yani test edilebilir.
+    // yerine bunu kullanmak Auth'u saf JVM kodu yapıyor, yani test edilebilir.
     private val b64: Base64.Encoder = Base64.getEncoder()
 
     fun nonce(): String = b64.encodeToString(ByteArray(18).also { rnd.nextBytes(it) })
@@ -114,7 +114,7 @@ object Auth {
         return b64.encodeToString(m.doFinal(nonce.toByteArray(Charsets.UTF_8)))
     }
 
-    /** Zamanlama sizintisi olmasin diye erken cikmayan karsilastirma. */
+    /** Zamanlama sızıntısı olmasın diye erken çıkmayan karşılaştırma. */
     fun equal(a: String, b: String): Boolean {
         val x = a.toByteArray(Charsets.UTF_8)
         val y = b.toByteArray(Charsets.UTF_8)
@@ -126,10 +126,10 @@ object Auth {
 }
 
 /**
- * Sunucudan cikan olaylarin kalici gunlugu. Istemci bagli degilken gelen SMS ve
- * cagrilar buraya yazilir, istemci baglaninca kaldigi yerden devam eder.
+ * Sunucudan çıkan olayların kalıcı günlüğü. İstemci bağlı değilken gelen SMS ve
+ * çağrılar buraya yazılır, istemci bağlanınca kaldığı yerden devam eder.
  *
- * Her satir bir JSON nesnesi, icinde artan "seq" alani bulunur.
+ * Her satır bir JSON nesnesi, içinde artan "seq" alanı bulunur.
  */
 object Journal {
     private const val KEEP = 500
@@ -154,7 +154,7 @@ object Journal {
         }
     }
 
-    /** Olaya sira numarasi basar ve diske yazar. Numara geri doner. */
+    /** Olaya sıra numarası basar ve diske yazar. Numara geri döner. */
     @Synchronized
     fun append(o: JSONObject): Long {
         val f = file ?: return 0L
@@ -162,8 +162,8 @@ object Journal {
         o.put("seq", seq)
         try {
             f.appendText(o.toString() + "\n")
-            // Satir sayisi bellekte tutuluyor; her olayda dosyayi bastan okumak
-            // gelen her SMS icin gereksiz bir tam dosya taramasi demekti.
+            // Satır sayısı bellekte tutuluyor; her olayda dosyayı baştan okumak
+            // gelen her SMS için gereksiz bir tam dosya taraması demekti.
             count++
             if (count > TRIM_AT) trim(f)
         } catch (e: Exception) {
@@ -171,11 +171,11 @@ object Journal {
         return seq
     }
 
-    /** Son yazilan olayin sira numarasi. Istemci geride mi, ilerde mi anlar. */
+    /** Son yazılan olayın sıra numarası. İstemci geride mi, ilerde mi anlar. */
     @Synchronized
     fun current(): Long = seq
 
-    /** since'ten sonraki olaylar, eskiden yeniye siralanmis. */
+    /** since'ten sonraki olaylar, eskiden yeniye sıralanmış. */
     @Synchronized
     fun since(n: Long): List<JSONObject> = try {
         file?.readLines().orEmpty()
@@ -211,14 +211,14 @@ object Bus {
         @Volatile
         var authed = false
 
-        /** El sikismada istemcinin bildirdigi cihaz adi. Sunucu ekraninda gorunur. */
+        /** El sikismada istemcinin bildirdigi cihaz adi. Sunucu ekranında görünür. */
         @Volatile
         var name = ""
 
         /**
-         * PrintWriter IOException firlatmaz, hatayi kendi icinde bayrakla tutar.
-         * Basari bu yuzden checkError() ile sorulur; aksi halde kopmus istemci
-         * listede kalir ve her olayda bosa yazilir.
+         * PrintWriter IOException fırlatmaz, hatayı kendi içinde bayrakla tutar.
+         * Başarı bu yüzden checkError() ile sorulur; aksi halde kopmuş istemci
+         * listede kalır ve her olayda boşa yazılır.
          */
         fun write(s: String): Boolean = synchronized(out) {
             out.println(s)
@@ -239,14 +239,14 @@ object Bus {
 
     fun authedCount(): Int = synchronized(peers) { peers.count { it.authed } }
 
-    /** Bagli istemcilerin cihaz adlari. Ayni anda birden fazla istemci olabilir. */
+    /** Bağlı istemcilerin cihaz adlari. Aynı anda birden fazla istemci olabilir. */
     fun names(): List<String> = synchronized(peers) {
         peers.filter { it.authed }.map { it.name.ifBlank { "istemci" } }
     }
 
     /**
-     * Olayi gunluge yazar, sonra dogrulanmis istemcilere yollar.
-     * Bagli istemci yoksa olay kaybolmaz, gunlukte bekler.
+     * Olayı günlüğe yazar, sonra doğrulanmış istemcilere yollar.
+     * Bağlı istemci yoksa olay kaybolmaz, günlükte bekler.
      */
     fun push(c: Context, o: JSONObject) {
         Journal.ensure(c)
@@ -254,7 +254,7 @@ object Bus {
         fanout(o.toString())
     }
 
-    /** Gunluge girmeyen anlik trafik: ping, backlog gibi. */
+    /** Günlüğe girmeyen anlık trafik: ping, backlog gibi. */
     fun volatilePush(o: JSONObject) = fanout(o.toString())
 
     private fun fanout(s: String) {
@@ -315,7 +315,7 @@ object Notif {
             NotificationChannel(SMS_CH, "Mesaj", NotificationManager.IMPORTANCE_HIGH)
         )
         nm.createNotificationChannel(
-            NotificationChannel(CALL_CH, "Cagri", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(CALL_CH, "Çağrı", NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 500, 300, 500, 300, 500)
             }
@@ -340,18 +340,18 @@ object Notif {
         c.getSystemService(NotificationManager::class.java).notify(id, ongoing(c, t, s))
 
     /**
-     * Konusma bildirimi. MessagingStyle ile son mesajlar birlikte gorunur ve
-     * bildirimin icinden cevap yazilabilir (RemoteInput).
+     * Konuşma bildirimi. MessagingStyle ile son mesajlar birlikte görünür ve
+     * bildirimin içinden cevap yazılabilir (RemoteInput).
      *
-     * Bildirim kimligi konusma basina sabit, boylece ayni kisiden gelen ikinci
-     * mesaj yeni bir bildirim acmak yerine mevcut olani gunceller.
+     * Bildirim kimliği konuşma başına sabit, böylece aynı kişiden gelen ikinci
+     * mesaj yeni bir bildirim açmak yerine mevcut olanı günceller.
      */
     fun chat(c: Context, chat: Chats.Chat) {
         val me = Person.Builder().setName("Ben").build()
         val them = Person.Builder().setName(chat.title).build()
 
         val style = NotificationCompat.MessagingStyle(me)
-        // addMessage'da person null ise mesaj kullaniciya ait sayilir.
+        // addMessage'da person null ise mesaj kullanıcıya ait sayılır.
         chat.lines.takeLast(8).forEach {
             style.addMessage(it.body, it.ts, if (it.out) null else them)
         }
@@ -359,7 +359,7 @@ object Notif {
         val id = Chats.notifId(Chats.key(chat.addr))
         val input = RemoteInput.Builder(ReplyReceiver.KEY).setLabel("Cevapla").build()
 
-        // RemoteInput sonucu doldurabilsin diye PendingIntent MUTABLE olmali.
+        // RemoteInput sonucu doldurabilsin diye PendingIntent MUTABLE olmalı.
         val reply = PendingIntent.getBroadcast(
             c, id,
             Intent(c, ReplyReceiver::class.java)
@@ -389,8 +389,8 @@ object Notif {
     }
 
     /**
-     * Sunucudan donen hatalar ve gonderilemeyen mesajlar icin. Ozellikle cagri
-     * kontrolu uretici katmanina takildiginda kullanici sessiz kalmasin diye.
+     * Sunucudan dönen hatalar ve gönderilemeyen mesajlar için. Özellikle çağrı
+     * kontrolü üretici katmanına takıldığında kullanıcı sessiz kalmasın diye.
      */
     fun alert(c: Context, title: String, text: String) =
         c.getSystemService(NotificationManager::class.java).notify(
@@ -413,17 +413,17 @@ object Notif {
     )
 
     /**
-     * Cagri bildirimi. Caliyorken cevapla/reddet, gorusme sirasinda kapat.
-     * Bu telefonda ses yok; islem diger telefonda gerceklesir.
+     * Çağrı bildirimi. Çalıyorken cevapla/reddet, görüşme sırasında kapat.
+     * Bu telefonda ses yok; işlem diğer telefonda gerçekleşir.
      */
     fun call(c: Context, who: String, state: String) {
         val ringing = state == "RINGING"
         val b = NotificationCompat.Builder(c, CALL_CH)
             .setContentTitle(
                 when (state) {
-                    "RINGING" -> "Gelen cagri"
+                    "RINGING" -> "Gelen çağrı"
                     "DIALING" -> "Aranıyor"
-                    else -> "Gorusme suruyor"
+                    else -> "Görüşme sürüyor"
                 }
             )
             .setContentText(who)

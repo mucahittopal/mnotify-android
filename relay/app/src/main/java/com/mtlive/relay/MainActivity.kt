@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
         perms = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) {}
-        // Rol biliniyorsa hemen iste, bilinmiyorsa secimden sonra.
+        // Rol biliniyorsa hemen iste, bilinmiyorsa seçimden sonra.
         Prefs.role(this).takeIf { it.isNotBlank() }?.let { ask(it) }
 
         setContent {
@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
                         Prefs.setRole(this, r)
                         role = r
                         ask(r)
-                        // Istemci once anahtari girmeli, servisi ondan sonra baslatiyoruz.
+                        // İstemci önce anahtarı girmeli, servisi ondan sonra başlatıyoruz.
                         if (r == "server") startForegroundService(
                             Intent(this, ServerService::class.java)
                         )
@@ -97,15 +97,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Istemcinin SMS ve cagri izinlerine ihtiyaci yok - isi sunucu yapiyor.
-     * Her cihazdan yalnizca rolunun gerektirdigi izinler istenir.
+     * İstemcinin SMS ve çağrı izinlerine ihtiyacı yok - işi sunucu yapıyor.
+     * Her cihazdan yalnızca rolünün gerektirdiği izinler istenir.
      */
     private fun ask(role: String) {
         val list = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list += Manifest.permission.POST_NOTIFICATIONS
         }
-        // Hotspot kapaliyken RFCOMM'a dusmek icin; iki rol de kullaniyor.
+        // Hotspot kapalıyken RFCOMM'a düşmek için; iki rol de kullanıyor.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             list += Manifest.permission.BLUETOOTH_CONNECT
         }
@@ -135,18 +135,18 @@ fun RolePicker(pick: (String) -> Unit) {
             Text("Eski telefon (SIM var)")
         }
         Button({ pick("client") }, Modifier.fillMaxWidth()) {
-            Text("S24 (SIM yok)")
+            Text("İkinci telefon (SIM yok)")
         }
     }
 }
 
 @Composable
 fun ServerUi(ctx: Context) {
-    // Anahtar servis baslarken uretiliyor; kullanici bunu ikinci telefona yazacak.
+    // Anahtar servis başlarken üretiliyor; kullanıcı bunu ikinci telefona yazacak.
     var key by remember { mutableStateOf(Prefs.orCreateKey(ctx)) }
     var peers by remember { mutableStateOf(Bus.names()) }
 
-    // Bus gozlemlenebilir degil; ekran acikken iki saniyede bir bakiyoruz.
+    // Bus gözlemlenebilir değil; ekran açıkken iki saniyede bir bakıyoruz.
     LaunchedEffect(Unit) {
         while (true) {
             peers = Bus.names()
@@ -156,31 +156,31 @@ fun ServerUi(ctx: Context) {
 
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Spacer(Modifier.height(48.dp))
-        Text("Server aktif", style = MaterialTheme.typography.headlineSmall)
+        Text("Sunucu aktif", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
-        Text("Hotspot acik kalmali. Port ${Prefs.port(ctx)} dinleniyor.")
+        Text("Hotspot açık kalmalı. Port ${Prefs.port(ctx)} dinleniyor.")
 
         Spacer(Modifier.height(12.dp))
         Text(
-            if (peers.isEmpty()) "Bagli istemci yok."
-            else "Bagli istemciler: " + peers.joinToString(", ")
+            if (peers.isEmpty()) "Bağlı istemci yok."
+            else "Bağlı istemciler: " + peers.joinToString(", ")
         )
 
         Spacer(Modifier.height(24.dp))
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                Text("Eslesme anahtari")
+                Text("Eşleşme anahtarı")
                 Text(key, style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(8.dp))
-                Text("Bu anahtari ikinci telefona yaz. Anahtar agdan gecmez.")
+                Text("Bu anahtarı ikinci telefona yaz. Anahtar ağdan geçmez.")
             }
         }
 
         Spacer(Modifier.height(12.dp))
         Button({
-            // Yeni anahtar eski istemcileri disarida birakir, yeniden eslesmek gerekir.
+            // Yeni anahtar eski istemcileri dışarıda bırakır, yeniden eşleşmek gerekir.
             key = Auth.newKey().also { Prefs.setKey(ctx, it) }
-        }) { Text("Yeni anahtar uret") }
+        }) { Text("Yeni anahtar üret") }
     }
 }
 
@@ -193,8 +193,8 @@ fun KeyEntry(done: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Spacer(Modifier.height(48.dp))
-        Text("Eslesme anahtari", style = MaterialTheme.typography.headlineSmall)
-        Text("Eski telefonda gorunen 8 karakterlik anahtari gir.")
+        Text("Eşleşme anahtarı", style = MaterialTheme.typography.headlineSmall)
+        Text("Eski telefonda görünen 8 karakterlik anahtarı gir.")
         OutlinedTextField(
             k, { k = it.uppercase() }, Modifier.fillMaxWidth(),
             label = { Text("Anahtar") }, singleLine = true
@@ -203,17 +203,17 @@ fun KeyEntry(done: (String) -> Unit) {
             { if (k.isNotBlank()) done(k) },
             Modifier.fillMaxWidth(),
             enabled = Auth.normalize(k).length >= 8
-        ) { Text("Baglan") }
+        ) { Text("Bağlan") }
     }
 }
 
 
 /**
- * Istemci arayuzu. Iki kademe: konusma listesi ve tek konusma.
+ * İstemci arayüzü. İki kademe: konuşma listesi ve tek konuşma.
  *
- * [Chats] gozlemlenebilir bir yapi degil; servisten olay geldikce [tick]
- * artiyor ve turetilen listeler yeniden hesaplaniyor. Olaylar soket
- * thread'inden geldigi icin ana thread'e post ediliyor.
+ * [Chats] gözlemlenebilir bir yapı değil; servisten olay geldikçe [tick]
+ * artıyor ve türetilen listeler yeniden hesaplanıyor. Olaylar soket
+ * thread'inden geldiği için ana thread'e post ediliyor.
  */
 @Composable
 fun ClientUi() {
@@ -252,8 +252,8 @@ fun ClientUi() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text(if (ok) "Bagli" else ClientService.authError ?: "Baglanti yok")
-                // Eski telefonun pil ve sinyali; hotspot acik telefon cepte kaliyor.
+                Text(if (ok) "Bağlı" else ClientService.authError ?: "Bağlantı yok")
+                // Eski telefonun pil ve sinyali; hotspot açık telefon cepte kalıyor.
                 if (ok) ClientService.statusLine().takeIf { it.isNotBlank() }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall)
                 }
@@ -288,9 +288,9 @@ private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
         Column(Modifier.padding(16.dp)) {
             Text(
                 when (c.optString("state")) {
-                    "RINGING" -> "Gelen cagri"
-                    "DIALING" -> "Araniyor"
-                    else -> "Gorusme suruyor"
+                    "RINGING" -> "Gelen çağrı"
+                    "DIALING" -> "Aranıyor"
+                    else -> "Görüşme sürüyor"
                 }
             )
             Text(
@@ -299,8 +299,8 @@ private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
                 style = MaterialTheme.typography.headlineSmall
             )
             Spacer(Modifier.height(8.dp))
-            // Cagri diger telefonda acilir, ses bu cihaza gelmez.
-            Text("Ses eski telefonda kalir, konusmak icin onu al.")
+            // Çağrı diğer telefonda açılır, ses bu cihaza gelmez.
+            Text("Ses eski telefonda kalır, konuşmak için onu al.")
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (ringing) Button({
@@ -326,12 +326,12 @@ private fun ColumnScope.ChatList(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Konusmalar", style = MaterialTheme.typography.titleMedium)
+        Text("Konuşmalar", style = MaterialTheme.typography.titleMedium)
         Button(onNew) { Text("Yeni") }
     }
 
     if (chats.isEmpty()) {
-        Text("Henuz mesaj yok.")
+        Text("Henüz mesaj yok.")
         return
     }
 
@@ -356,7 +356,7 @@ private fun ColumnScope.ChatList(
     }
 }
 
-/** key bos ise yeni konusma: numara elle girilir. */
+/** key boş ise yeni konuşma: numara elle girilir. */
 @Composable
 private fun ColumnScope.ChatThread(
     key: String,
@@ -391,14 +391,14 @@ private fun ColumnScope.ChatThread(
         }
     }
 
-    // Mevcut konusmada numara sabit, yeni mesajda kullanici giriyor.
+    // Mevcut konuşmada numara sabit, yeni mesajda kullanıcı giriyor.
     if (chat == null) {
         OutlinedTextField(
             to, { to = it }, Modifier.fillMaxWidth(),
             label = { Text("Numara veya rehberde ara") }, singleLine = true
         )
 
-        // Sunucudan cekilen rehber. Tam numara yazildiysa listeyi gosterme.
+        // Sunucudan çekilen rehber. Tam numara yazıldıysa listeyi gösterme.
         val hits = remember(to) {
             if (to.isBlank() || Directory.name(to).isNotBlank()) emptyList()
             else Directory.search(to)
@@ -419,13 +419,13 @@ private fun ColumnScope.ChatThread(
     )
     var failed by remember(key) { mutableStateOf(false) }
 
-    if (failed) Text("Baglanti yok, mesaj gonderilemedi.")
+    if (failed) Text("Bağlantı yok, mesaj gönderilemedi.")
 
     Button({
         if (to.isNotBlank() && body.isNotBlank()) {
-            // Baglanti yokken listeye eklemek mesaj gitmis izlenimi verirdi.
+            // Bağlantı yokken listeye eklemek mesaj gitmiş izlenimi verirdi.
             if (ClientService.send(msg("send_sms", "to" to to, "body" to body))) {
-                // Sunucu sms_out ile onaylayacak ama ekranda hemen gorunsun.
+                // Sunucu sms_out ile onaylayacak ama ekranda hemen görünsün.
                 Chats.add(to, "", body, true, System.currentTimeMillis())
                 body = ""
                 failed = false
@@ -434,12 +434,12 @@ private fun ColumnScope.ChatThread(
                 failed = true
             }
         }
-    }, Modifier.padding(top = 8.dp)) { Text("Gonder") }
+    }, Modifier.padding(top = 8.dp)) { Text("Gönder") }
 }
 
 /**
- * Istemci ayarlari. Host, port ve anahtar degisikligi baglantiyi etkiledigi
- * icin kaydedince servis yeniden baslatilir.
+ * İstemci ayarları. Host, port ve anahtar değişikliği bağlantıyı etkilediği
+ * için kaydedince servis yeniden başlatılır.
  */
 @Composable
 fun SettingsUi(ctx: Context, onBack: () -> Unit) {
@@ -458,7 +458,7 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
 
         OutlinedTextField(
             host, { host = it }, Modifier.fillMaxWidth(),
-            label = { Text("Sunucu IP (bos = otomatik)") }, singleLine = true
+            label = { Text("Sunucu IP (boş = otomatik)") }, singleLine = true
         )
         OutlinedTextField(
             port, { port = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
@@ -466,11 +466,11 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
         )
         OutlinedTextField(
             days, { days = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
-            label = { Text("Gecmis (gun)") }, singleLine = true
+            label = { Text("Geçmiş (gün)") }, singleLine = true
         )
         OutlinedTextField(
             key, { key = it.uppercase() }, Modifier.fillMaxWidth(),
-            label = { Text("Eslesme anahtari") }, singleLine = true
+            label = { Text("Eşleşme anahtarı") }, singleLine = true
         )
 
         Row(
@@ -479,9 +479,9 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Bluetooth yedegi")
+                Text("Bluetooth yedeği")
                 Text(
-                    "Hotspot kapaliysa eslesmis cihaz uzerinden baglan.",
+                    "Hotspot kapalıysa eşleşmiş cihaz üzerinden bağlan.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -495,18 +495,18 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
                 Prefs.setHistoryDays(ctx, days.toIntOrNull()?.coerceIn(1, 90) ?: 3)
                 Prefs.setKey(ctx, key)
                 Prefs.setBluetooth(ctx, bt)
-                // Yeni ayarlarla baglanmasi icin dongunun bastan kurulmasi gerekiyor.
+                // Yeni ayarlarla bağlanması için döngünün baştan kurulması gerekiyor.
                 ctx.stopService(Intent(ctx, ClientService::class.java))
                 ctx.startForegroundService(Intent(ctx, ClientService::class.java))
                 onBack()
             }) { Text("Kaydet") }
-            TextButton(onBack) { Text("Vazgec") }
+            TextButton(onBack) { Text("Vazgeç") }
         }
 
-        Text("Rehberden ${Directory.size()} kayit alindi.")
+        Text("Rehberden ${Directory.size()} kayıt alındı.")
 
         Spacer(Modifier.height(24.dp))
-        Text("Rolu sifirlamak konusmalari ve anahtari da siler.")
+        Text("Rolü sıfırlamak konuşmaları ve anahtarı da siler.")
         Button({
             ctx.stopService(Intent(ctx, ClientService::class.java))
             Prefs.setRole(ctx, "")
@@ -515,7 +515,7 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
             Chats.clear()
             Directory.clear()
             (ctx as? Activity)?.recreate()
-        }) { Text("Rolu sifirla") }
+        }) { Text("Rolü sıfırla") }
     }
 }
 

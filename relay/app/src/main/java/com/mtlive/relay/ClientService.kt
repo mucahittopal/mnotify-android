@@ -24,15 +24,15 @@ class ClientService : Service() {
         @Volatile
         var connected = false
 
-        /** Anahtar veya surum reddedildiyse sebebi. Arayuz bunu gosterir. */
+        /** Anahtar veya sürüm reddedildiyse sebebi. Arayuz bunu gosterir. */
         @Volatile
         var authError: String? = null
 
-        /** Sunucu telefonunun son bildirdigi pil ve sinyal durumu. */
+        /** Sunucu telefonunun son bildirdiği pil ve sinyal durumu. */
         @Volatile
         var serverStatus: JSONObject? = null
 
-        /** "%72+ - sinyal 3/4" gibi kisa ozet, durum yoksa bos. */
+        /** "%72+ - sinyal 3/4" gibi kısa ozet, durum yoksa boş. */
         fun statusLine(): String {
             val s = serverStatus ?: return ""
             val parts = mutableListOf<String>()
@@ -47,8 +47,8 @@ class ClientService : Service() {
         var onEvent: ((JSONObject) -> Unit)? = null
 
         /**
-         * Yazma arka planda olur; donen deger yalnizca acik bir soket olup
-         * olmadigini soyler. Cagiran taraf false gorurse kullaniciya haber
+         * Yazma arka planda olur; dönen değer yalnızca açık bir soket olup
+         * olmadığını söyler. Çağıran taraf false görürse kullanıcıya haber
          * vermeli, aksi halde mesaj sessizce kaybolur.
          */
         fun send(o: JSONObject): Boolean {
@@ -74,7 +74,7 @@ class ClientService : Service() {
     override fun onCreate() {
         super.onCreate()
         Notif.init(this)
-        startForeground(2, Notif.ongoing(this, "Relay client", "Baglaniyor"))
+        startForeground(2, Notif.ongoing(this, "Relay istemci", "Bağlanıyor"))
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "relay:c")
             .apply { acquire() }
@@ -95,9 +95,9 @@ class ClientService : Service() {
 
     private fun loop() {
         while (running) {
-            // Anahtar yanlissa saniyede bir denemenin anlami yok, uzun bekle.
+            // Anahtar yanlışsa saniyede bir denemenin anlamı yok, uzun bekle.
             var wait = 3000L
-            // Once hotspot uzerinden TCP, olmazsa eslesmis cihazlar uzerinden RFCOMM.
+            // Önce hotspot üzerinden TCP, olmazsa eşleşmiş cihazlar üzerinden RFCOMM.
             val link = connectTcp() ?: connectBt()
 
             if (link != null) {
@@ -112,7 +112,7 @@ class ClientService : Service() {
             connected = false
             out = null
             serverStatus = null
-            Notif.update(this, 2, "Relay client", authError ?: "Baglanti yok")
+            Notif.update(this, 2, "Relay istemci", authError ?: "Bağlantı yok")
             onEvent?.invoke(msg("_state", "ok" to false))
             Thread.sleep(wait)
         }
@@ -130,11 +130,11 @@ class ClientService : Service() {
     }
 
     /**
-     * Hotspot kapaliyken yedek yol. Yalnizca eslesmis cihazlar denenir, tarama
-     * yapilmaz - cihazlarin onceden eslestirilmis olmasi gerekiyor.
+     * Hotspot kapalıyken yedek yol. Yalnızca eşleşmiş cihazlar denenir, tarama
+     * yapılmaz - cihazların önceden eşleştirilmiş olması gerekiyor.
      *
-     * Baglanamayan her cihaz icin RFCOMM yaklasik 10 saniye bekletiyor, bu
-     * yuzden en son calisan adres basa aliniyor.
+     * Bağlanamayan her cihaz için RFCOMM yaklaşık 10 saniye bekletiyor, bu
+     * yüzden en son çalışan adres başa alınıyor.
      */
     @SuppressLint("MissingPermission")
     private fun connectBt(): Link? {
@@ -167,7 +167,7 @@ class ClientService : Service() {
         return null
     }
 
-    /** El sikisma bittikten sonraki asil oturum. Baglanti kopana kadar bloklar. */
+    /** El sıkışma bittikten sonraki asıl oturum. Bağlantı kopana kadar bloklar. */
     private fun session(link: Link) {
         out = link.writer
         connected = true
@@ -176,7 +176,7 @@ class ClientService : Service() {
         refreshNotif()
         onEvent?.invoke(msg("_state", "ok" to true))
 
-        // Once bagli olmadigimiz surede birikenler, sonra SMS gecmisi, sonra rehber.
+        // Önce bağlı olmadığımız sürede birikenler, sonra SMS geçmişi, sonra rehber.
         send(msg("resume", "since" to Prefs.seq(this)))
         send(
             msg(
@@ -193,7 +193,7 @@ class ClientService : Service() {
         }
     }
 
-    /** Sunucunun nonce'unu paylasilan anahtarla imzalar. Bkz. ServerService.handshake. */
+    /** Sunucunun nonce'unu paylaşılan anahtarla imzalar. Bkz. ServerService.handshake. */
     private fun handshake(link: Link): Boolean {
         val br = link.reader
         val w = link.writer
@@ -211,7 +211,7 @@ class ClientService : Service() {
             msg(
                 "auth",
                 "v" to PROTO,
-                // Sunucuda birden fazla istemci olabilir, ayirt edilebilsinler.
+                // Sunucuda birden fazla istemci olabilir, ayırt edilebilsinler.
                 "name" to Build.MODEL,
                 "mac" to Auth.mac(key, hello.optString("nonce"))
             ).toString()
@@ -221,14 +221,14 @@ class ClientService : Service() {
         val reply = JSONObject(br.readLine() ?: return false)
         if (reply.optString("t") != "ready") {
             authError = when (reply.optString("reason")) {
-                "anahtar" -> "Anahtar hatali"
-                "surum" -> "Protokol surumu uyusmuyor"
+                "anahtar" -> "Anahtar hatalı"
+                "surum" -> "Protokol sürümü uyuşmuyor"
                 else -> "Sunucu reddetti"
             }
             return false
         }
 
-        // Sunucu yeniden kurulduysa gunlugu sifirdan basliyor; biz ilerideysek geri sar.
+        // Sunucu yeniden kurulduysa günlüğü sıfırdan başlıyor; biz ilerideysek geri sar.
         if (reply.optLong("seq") < Prefs.seq(this)) Prefs.setSeq(this, 0)
 
         link.timeout(0)
@@ -236,16 +236,16 @@ class ClientService : Service() {
     }
 
     private fun refreshNotif() = Notif.update(
-        this, 2, "Relay client",
-        listOf("Bagli - $lastHost", statusLine()).filter { it.isNotBlank() }.joinToString(" - ")
+        this, 2, "Relay istemci",
+        listOf("Bağlı - $lastHost", statusLine()).filter { it.isNotBlank() }.joinToString(" - ")
     )
 
     private fun dispatch(o: JSONObject) {
-        // Gunlukten gelen her olayin sira numarasi var; nerede kaldigimizi buradan biliyoruz.
+        // Günlükten gelen her olayın sıra numarası var; nerede kaldığımızı buradan biliyoruz.
         o.optLong("seq").takeIf { it > 0 }?.let { Prefs.setSeq(this, it) }
 
         when (o.optString("t")) {
-            // ping eski surumlerden gelebilir; status onun yerini aldi.
+            // ping eski sürümlerden gelebilir; status onun yerini aldı.
             "ping" -> return
 
             "status" -> {
@@ -261,12 +261,12 @@ class ClientService : Service() {
                 Notif.chat(this, chat)
             }
 
-            // Kendi gonderdigimizin sunucudan donen kopyasi. Bildirim acmayiz.
+            // Kendi gönderdiğimizin sunucudan dönen kopyası. Bildirim açmayız.
             "sms_out" -> Chats.add(
                 o.optString("to"), "", o.optString("body"), true, o.optLong("ts")
             )
 
-            // Baglanti kurulunca gelen SMS gecmisi. Bildirim acmaz, sadece doldurur.
+            // Bağlantı kurulunca gelen SMS geçmişi. Bildirim açmaz, sadece doldurur.
             "backlog" -> o.optJSONArray("items")?.let { a ->
                 for (i in 0 until a.length()) {
                     val e = a.optJSONObject(i) ?: continue
@@ -277,7 +277,7 @@ class ClientService : Service() {
                 }
             }
 
-            // Rehber kopyasi. Bellekte durur, her baglantida tazelenir.
+            // Rehber kopyası. Bellekte durur, her bağlantıda tazelenir.
             "contacts" -> o.optJSONArray("items")?.let { a ->
                 val list = ArrayList<Directory.Entry>(a.length())
                 for (i in 0 until a.length()) {
@@ -285,13 +285,13 @@ class ClientService : Service() {
                     list += Directory.Entry(e.optString("n"), e.optString("p"))
                 }
                 Directory.replace(list)
-                // Rehber gecmisten sonra geliyor; adsiz kalmis konusmalari doldur.
+                // Rehber geçmişten sonra geliyor; adsız kalmış konuşmaları doldur.
                 Chats.refreshNames()
             }
 
             "error" -> {
                 log.add(o)
-                Notif.alert(this, "Relay hatasi", o.optString("detail"))
+                Notif.alert(this, "Relay hatası", o.optString("detail"))
             }
             "call" -> {
                 val state = o.optString("state")

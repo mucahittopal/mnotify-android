@@ -39,6 +39,12 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
 
-    // Auth, Chats ve Directory saf Kotlin; Android'siz JVM testleri yetiyor.
+    // QR üretme ve okuma. zxing:core saf Java, Android bağımlılığı yok.
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
+
+    // Auth, Chats, Directory ve Pairing saf Kotlin; Android'siz JVM testleri yetiyor.
     testImplementation("junit:junit:4.13.2")
 }

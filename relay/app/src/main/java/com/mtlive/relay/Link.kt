@@ -9,25 +9,25 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 /**
- * Iki cihaz arasindaki tasima katmani. Protokol (JSONL + el sikisma) tasiyicidan
- * bagimsiz: ayni kod hem TCP hem Bluetooth RFCOMM uzerinde calisiyor.
+ * İki cihaz arasındaki taşıma katmanı. Protokol (JSONL + el sıkışma) taşıyıcıdan
+ * bağımsız: aynı kod hem TCP hem Bluetooth RFCOMM üzerinde çalışıyor.
  *
- * Hotspot acikken TCP kullanilir; kapaliysa istemci eslesmis cihazlar uzerinden
- * RFCOMM'a duser.
+ * Hotspot açıkken TCP kullanılır; kapalıysa istemci eşleşmiş cihazlar üzerinden
+ * RFCOMM'a düşer.
  */
 interface Link {
     val reader: BufferedReader
     val writer: PrintWriter
 
-    /** Bildirimde ve sunucu ekraninda gorunen kisa ad. */
+    /** Bildirimde ve sunucu ekranında görünen kısa ad. */
     val label: String
 
-    /** "wifi" veya "bt". Sunucu hangi yoldan baglandigini gostersin diye. */
+    /** "wifi" veya "bt". Sunucu hangi yoldan bağlandığını göstersin diye. */
     val kind: String
 
     /**
-     * Okuma zaman asimi. El sikismanin yarida kalip thread ve soket
-     * sizdirmasini onlemek icin kullanilir; 0 kapatir.
+     * Okuma zaman aşımı. El sıkışmanın yarıda kalıp thread ve soket
+     * sızdırmasını önlemek için kullanılır; 0 kapatır.
      */
     fun timeout(ms: Int)
 
@@ -56,8 +56,8 @@ class BtLink(private val sock: BluetoothSocket, override val label: String) : Li
     private var guard: Thread? = null
 
     /**
-     * BluetoothSocket okuma zaman asimi desteklemiyor, o yuzden sureyi bekleyip
-     * soketi kapatan bir bekci thread'i ile ayni etkiyi kuruyoruz.
+     * BluetoothSocket okuma zaman aşımı desteklemiyor, o yüzden süreyi bekleyip
+     * soketi kapatan bir bekçi thread'i ile aynı etkiyi kuruyoruz.
      */
     override fun timeout(ms: Int) {
         guard?.interrupt()

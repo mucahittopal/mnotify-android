@@ -38,7 +38,7 @@ class ServerService : Service() {
         Notif.init(this)
         Journal.ensure(this)
         Prefs.orCreateKey(this)
-        startForeground(1, Notif.ongoing(this, "Relay server", "Port ${Prefs.port(this)}"))
+        startForeground(1, Notif.ongoing(this, "Relay sunucu", "Port ${Prefs.port(this)}"))
 
         wifiLock = applicationContext.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "relay:w")
@@ -50,7 +50,7 @@ class ServerService : Service() {
 
         thread { accept() }
         thread { acceptBt() }
-        // Soketi ayakta tutan nabiz artik pil ve sinyal de tasiyor.
+        // Soketi ayakta tutan nabız artık pil ve sinyal de taşıyor.
         thread {
             while (running) {
                 Thread.sleep(20000)
@@ -79,8 +79,8 @@ class ServerService : Service() {
     }
 
     /**
-     * Hotspot kapaliyken istemcinin baglanabilmesi icin RFCOMM dinleyicisi.
-     * TCP ile ayni protokolu konusur, tek fark tasiyici.
+     * Hotspot kapalıyken istemcinin bağlanabilmesi için RFCOMM dinleyicisi.
+     * TCP ile aynı protokolü konuşur, tek fark taşıyıcı.
      */
     @SuppressLint("MissingPermission")
     private fun acceptBt() {
@@ -107,14 +107,14 @@ class ServerService : Service() {
         }
     }
 
-    /** Tasiyicidan bagimsiz oturum: el sikis, sonra komutlari isle. */
+    /** Tasiyicidan bağımsız oturum: el sikis, sonra komutlari isle. */
     private fun serve(link: Link) {
         val peer = Bus.Peer(link.writer)
         try {
             if (!handshake(link, peer)) return
             Bus.add(peer)
             refreshNotif()
-            // Istemci pil/sinyali beklemeden gorsun.
+            // İstemci pil/sinyali beklemeden görsün.
             peer.write(deviceStatus().toString())
             while (running) {
                 val l = link.reader.readLine() ?: break
@@ -129,11 +129,11 @@ class ServerService : Service() {
     }
 
     /**
-     * Sunucu nonce yollar, istemci paylasilan anahtarla imzalar.
-     * Anahtar agdan gecmez. Yanlis imza veya surum uyusmazliginda baglanti kapanir.
+     * Sunucu nonce yollar, istemci paylaşılan anahtarla imzalar.
+     * Anahtar ağdan geçmez. Yanlış imza veya sürüm uyuşmazlığında bağlantı kapanır.
      */
     private fun handshake(link: Link, peer: Bus.Peer): Boolean {
-        // El sikismanin takilip soket sizdirmasini onlemek icin kisa zaman asimi.
+        // El sıkışmanın takılıp soket sızdırmasını önlemek için kısa zaman aşımı.
         link.timeout(10000)
         val nonce = Auth.nonce()
         peer.write(msg("hello", "v" to PROTO, "nonce" to nonce).toString())
@@ -170,16 +170,16 @@ class ServerService : Service() {
                 "call_hangup" -> hangup()
                 "call_dial" -> dial(o.getString("number"))
 
-                // Istemci bagli degilken biriken olaylari kaldigi yerden ister.
+                // İstemci bağlı değilken biriken olayları kaldığı yerden ister.
                 "resume" -> Journal.since(o.optLong("since", 0))
                     .forEach { peer.write(it.toString()) }
 
-                // SMS veritabanindan gecmis. Sadece isteyen istemciye doner.
+                // SMS veritabanından geçmiş. Sadece isteyen istemciye döner.
                 "sync" -> peer.write(
                     msg("backlog", "items" to backlog(o.optLong("since", 0))).toString()
                 )
 
-                // Rehberin tamami. Gunluge yazilmaz, her baglantida tazeleniyor.
+                // Rehberin tamamı. Günlüğe yazılmaz, her bağlantıda tazeleniyor.
                 "contacts_sync" -> peer.write(
                     msg("contacts", "items" to contacts()).toString()
                 )
@@ -192,20 +192,20 @@ class ServerService : Service() {
     private fun refreshNotif() {
         val who = Bus.names()
         Notif.update(
-            this, 1, "Relay server",
+            this, 1, "Relay sunucu",
             if (who.isEmpty()) "Port ${Prefs.port(this)} - istemci yok"
             else "Port ${Prefs.port(this)} - " + who.joinToString(", ")
         )
     }
 
     /**
-     * Sunucu telefonunun anlik durumu. Gunluge yazilmaz: eski bir pil seviyesini
-     * sonradan tekrar oynatmanin anlami yok, her zaman en tazesi gecerli.
+     * Sunucu telefonunun anlık durumu. Günlüğe yazılmaz: eski bir pil seviyesini
+     * sonradan tekrar oynatmanın anlamı yok, her zaman en tazesi geçerli.
      */
     private fun deviceStatus(): JSONObject {
         val bm = getSystemService(BatteryManager::class.java)
         val signal = try {
-            // READ_PHONE_STATE yoksa veya SIM yoksa -1 doner, istemci gizler.
+            // READ_PHONE_STATE yoksa veya SIM yoksa -1 döner, istemci gizler.
             getSystemService(TelephonyManager::class.java).signalStrength?.level ?: -1
         } catch (e: Exception) {
             -1
@@ -221,14 +221,14 @@ class ServerService : Service() {
     private fun telecom() = getSystemService(TelecomManager::class.java)
 
     /**
-     * Cagri kontrolu ANSWER_PHONE_CALLS iznine dayaniyor. Uretici katmanlari
-     * (Xiaomi, Huawei) bu izni verse bile islemi engelleyebiliyor; hata istemciye
-     * dondurulur ki kullanici sessizce beklemesin.
+     * Çağrı kontrolü ANSWER_PHONE_CALLS iznine dayanıyor. Üretici katmanları
+     * (Xiaomi, Huawei) bu izni verse bile işlemi engelleyebiliyor; hata istemciye
+     * döndürülür ki kullanıcı sessizce beklemesin.
      */
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
     private fun answer() {
-        // acceptRingingCall() da API 29'da deprecate; hangup() ile ayni gerekce.
+        // acceptRingingCall() da API 29'da deprecate; hangup() ile aynı gerekçe.
         telecom().acceptRingingCall()
     }
 
@@ -236,8 +236,8 @@ class ServerService : Service() {
     @SuppressLint("MissingPermission")
     private fun hangup() {
         // endCall() API 29'da deprecate edildi ama yerine gelen InCallService
-        // varsayilan telefon uygulamasi olmayi gerektiriyor. Bu proje icin
-        // ANSWER_PHONE_CALLS ile calisan bu yol yeterli.
+        // varsayılan telefon uygulaması olmayı gerektiriyor. Bu proje için
+        // ANSWER_PHONE_CALLS ile çalışan bu yol yeterli.
         telecom().endCall()
     }
 
@@ -257,8 +257,8 @@ class ServerService : Service() {
     }
 
     /**
-     * Rehberdeki isim/numara ciftleri. Ayni kisinin her numarasi ayri kayit.
-     * Tek mesajda gittigi icin 2000 ile sinirli - tipik rehber bunun altinda.
+     * Rehberdeki isim/numara çiftleri. Aynı kişinin her numarası ayrı kayıt.
+     * Tek mesajda gittiği için 2000 ile sınırlı - tipik rehber bunun altında.
      */
     private fun contacts(): JSONArray {
         val arr = JSONArray()

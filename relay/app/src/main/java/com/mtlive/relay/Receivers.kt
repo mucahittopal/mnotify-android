@@ -47,8 +47,8 @@ class CallReceiver : BroadcastReceiver() {
 }
 
 /**
- * Istemcideki cagri bildiriminin butonlari. Komutu sunucuya iletir;
- * isi yapan taraf SIM'in takili oldugu telefondur.
+ * İstemcideki çağrı bildiriminin butonları. Komutu sunucuya iletir;
+ * işi yapan taraf SIM'in takılı olduğu telefondur.
  */
 class CallActionReceiver : BroadcastReceiver() {
     companion object {
@@ -68,8 +68,8 @@ class CallActionReceiver : BroadcastReceiver() {
 }
 
 /**
- * Bildirimin icine yazilan hizli cevabi alir ve sunucuya gonderilmek uzere
- * iletir. SMS'i asil gonderen taraf SIM'in takili oldugu telefon.
+ * Bildirimin içine yazılan hızlı cevabı alır ve sunucuya gönderilmek üzere
+ * iletir. SMS'i asıl gönderen taraf SIM'in takılı olduğu telefon.
  */
 class ReplyReceiver : BroadcastReceiver() {
     companion object {
@@ -86,8 +86,8 @@ class ReplyReceiver : BroadcastReceiver() {
         if (text.isBlank() || addr.isBlank()) return
 
         if (!ClientService.connected) {
-            // Kuyruk yok: kullanici sessizce mesaj kaybettigini sanmasin.
-            Notif.alert(c, "Gonderilemedi", "Baglanti yok: $addr")
+            // Kuyruk yok: kullanıcı sessizce mesaj kaybettiğini sanmasın.
+            Notif.alert(c, "Gönderilemedi", "Bağlantı yok: $addr")
             return
         }
 
