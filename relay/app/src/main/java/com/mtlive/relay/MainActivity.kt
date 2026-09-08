@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,7 +87,7 @@ class MainActivity : ComponentActivity() {
 
                     role == "server" -> ServerUi(this)
 
-                    !keyed -> KeyEntry { k ->
+                    !keyed -> KeyEntry(this) { k ->
                         Prefs.setKey(this, k)
                         keyed = true
                         startForegroundService(Intent(this, ClientService::class.java))
@@ -166,13 +169,30 @@ fun ServerUi(ctx: Context) {
             else "Bağlı istemciler: " + peers.joinToString(", ")
         )
 
+        // QR anahtarın yanında IP ve portu da taşıyor, istemci tahmin etmesin.
+        val payload = remember(key) {
+            Pairing.encode(key, Pairing.localIp(), Prefs.port(ctx))
+        }
+        val qr = remember(payload) { qrBitmap(payload) }
+
         Spacer(Modifier.height(24.dp))
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
+            Column(
+                Modifier.fillMaxWidth().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text("Eşleşme anahtarı")
                 Text(key, style = MaterialTheme.typography.headlineMedium)
-                Spacer(Modifier.height(8.dp))
-                Text("Bu anahtarı ikinci telefona yaz. Anahtar ağdan geçmez.")
+                Spacer(Modifier.height(12.dp))
+                qr?.let {
+                    Image(it.asImageBitmap(), "Eşleşme kare kodu", Modifier.size(200.dp))
+                    Spacer(Modifier.height(12.dp))
+                }
+                Text("İkinci telefonda kare kodu okut ya da anahtarı elle yaz.")
+                Text(
+                    "Anahtar ağdan geçmez.",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
 
@@ -185,16 +205,43 @@ fun ServerUi(ctx: Context) {
 }
 
 @Composable
-fun KeyEntry(done: (String) -> Unit) {
+fun KeyEntry(ctx: Context, done: (String) -> Unit) {
     var k by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
+    var bad by remember { mutableStateOf(false) }
+
+    if (scanning) {
+        QrScanner(
+            onResult = { text ->
+                val info = Pairing.decode(text)
+                scanning = false
+                if (info == null) {
+                    bad = true
+                } else {
+                    // QR sunucunun adresini de taşıyor; ağ geçidi tahminine gerek kalmıyor.
+                    if (info.host.isNotBlank()) Prefs.setHost(ctx, info.host)
+                    Prefs.setPort(ctx, info.port)
+                    done(info.key)
+                }
+            },
+            onCancel = { scanning = false }
+        )
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Spacer(Modifier.height(48.dp))
-        Text("Eşleşme anahtarı", style = MaterialTheme.typography.headlineSmall)
-        Text("Eski telefonda görünen 8 karakterlik anahtarı gir.")
+        Text("Eşleşme", style = MaterialTheme.typography.headlineSmall)
+        Text("Eski telefondaki kare kodu okut ya da 8 karakterlik anahtarı yaz.")
+
+        Button({ bad = false; scanning = true }, Modifier.fillMaxWidth()) {
+            Text("QR okut")
+        }
+        if (bad) Text("Bu kare kod Relay eşleşme kodu değil.")
+
         OutlinedTextField(
             k, { k = it.uppercase() }, Modifier.fillMaxWidth(),
             label = { Text("Anahtar") }, singleLine = true
@@ -448,6 +495,25 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
     var days by remember { mutableStateOf(Prefs.historyDays(ctx).toString()) }
     var key by remember { mutableStateOf(Prefs.key(ctx)) }
     var bt by remember { mutableStateOf(Prefs.bluetooth(ctx)) }
+    var scanning by remember { mutableStateOf(false) }
+    var bad by remember { mutableStateOf(false) }
+
+    // Sunucu yeni anahtar ürettiğinde yeniden eşleşmek gerekiyor.
+    if (scanning) {
+        QrScanner(
+            onResult = { text ->
+                val info = Pairing.decode(text)
+                scanning = false
+                if (info == null) bad = true else {
+                    key = info.key
+                    if (info.host.isNotBlank()) host = info.host
+                    port = info.port.toString()
+                }
+            },
+            onCancel = { scanning = false }
+        )
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().padding(24.dp),
@@ -487,6 +553,11 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
             }
             Switch(bt, { bt = it })
         }
+
+        Button({ bad = false; scanning = true }, Modifier.fillMaxWidth()) {
+            Text("QR ile yeniden eşleş")
+        }
+        if (bad) Text("Bu kare kod Relay eşleşme kodu değil.")
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({

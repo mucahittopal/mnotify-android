@@ -38,12 +38,14 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    // LocalLifecycleOwner buraya taşındı; compose-ui'daki eski kopya deprecate.
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
     // QR üretme ve okuma. zxing:core saf Java, Android bağımlılığı yok.
     implementation("com.google.zxing:core:3.5.3")
-    implementation("androidx.camera:camera-camera2:1.3.4")
-    implementation("androidx.camera:camera-lifecycle:1.3.4")
-    implementation("androidx.camera:camera-view:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
 
     // Auth, Chats, Directory ve Pairing saf Kotlin; Android'siz JVM testleri yetiyor.
     testImplementation("junit:junit:4.13.2")

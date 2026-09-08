@@ -56,6 +56,7 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Bağlantı koptuğunda otomatik yeniden bağlanma | ✅ |
 | Yeniden başlatmada otomatik açılma | ✅ |
 | Paylaşılan anahtarla kimlik doğrulama | ✅ |
+| QR ile eşleşme (anahtar + adres + port) | ✅ |
 | İstemci bağlı değilken mesajları biriktirme | ✅ |
 | Bildirimden hızlı cevap yazma | ✅ |
 | Konuşma bazlı gruplanmış mesaj listesi | ✅ |
@@ -202,7 +203,20 @@ devam eder, olaylar hepsine gider. `auth` içindeki `name` (cihaz modeli) sunucu
 ekranında ve bildiriminde görünür.
 
 Anahtar sunucu ilk açıldığında üretilir (8 karakter, karıştırılmayan alfabe:
-`I`, `O`, `0`, `1` yok) ve sunucu ekranında gösterilir. İstemciye elle yazılır.
+`I`, `O`, `0`, `1` yok) ve sunucu ekranında hem yazıyla hem kare kod olarak
+gösterilir. İstemci ya elle yazar ya da kodu okutur.
+
+Kare kodun içeriği düz metin:
+
+```
+relay://pair?k=X9ZZ8N4S&h=192.168.1.113&p=8765
+```
+
+Anahtarın yanında sunucunun adresini ve portunu da taşıdığı için istemcinin ağ
+geçidini tahmin etmesi gerekmiyor. Adres alanına yalnızca özel ağ adresleri
+(10/8, 172.16/12, 192.168/16) yazılır; telefonda aynı anda açık olan mobil veri
+arayüzlerinin adresi istemciye ulaşmaz. Tanınmayan bir kare kod sessizce kabul
+edilmez, uyarı gösterilir.
 
 ### Olay mesajları
 
@@ -301,7 +315,7 @@ Kotlin, Android bağımlılığı yok.
 ./gradlew test
 ```
 
-22 test: anahtar normalizasyonu ve HMAC imzalama, numara eşleştirme
+32 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
 (`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
 tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama.
 
@@ -332,8 +346,9 @@ adb shell settings put global soft_ap_timeout_enabled 0
 
 Hotspot'u aç ve açık bırak.
 
-**Yeni telefon (CLIENT)** — hotspot'a bağlan, uygulamayı aç, "S24 (SIM yok)" seç,
-eski telefondaki anahtarı gir. Anahtar tutmazsa sunucu bağlantıyı kapatır ve
+**Yeni telefon (CLIENT)** — hotspot'a bağlan, uygulamayı aç,
+"İkinci telefon (SIM yok)" seç, sonra **QR okut** ile eski telefondaki kare kodu
+tara (ya da anahtarı elle yaz). Anahtar tutmazsa sunucu bağlantıyı kapatır ve
 istemci "Anahtar hatali" yazar.
 
 ```bash
@@ -457,6 +472,8 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
     │       │   ├── Core.kt          Prefs, Auth, Journal, Bus, Notif
     │       │   ├── Chats.kt         istemcide konuşma deposu + rehber kopyası
     │       │   ├── Link.kt          taşıyıcı soyutlaması (TCP / Bluetooth)
+    │       │   ├── Pairing.kt       QR yükü: anahtar + adres + port
+    │       │   ├── Qr.kt            kare kod üretimi ve kamera okuyucu
     │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver
     │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
@@ -479,6 +496,7 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 |---|---|
 | Yeni protokol mesajı | `ServerService.cmd()` / `ClientService.dispatch()` |
 | El sıkışma / kimlik doğrulama | `Core.kt` → `Auth`, iki servisin `handshake()` |
+| Eşleşme kare kodu | `Pairing.kt` (yük) + `Qr.kt` (üretim/okuma) |
 | Kuyruk davranışı | `Core.kt` → `Journal` |
 | Yeni telefon olayı yakalamak | `Receivers.kt` + manifest `<receiver>` |
 | Bildirim görünümü | `Core.kt` → `Notif` |
