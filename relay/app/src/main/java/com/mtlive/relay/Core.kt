@@ -55,9 +55,23 @@ object Prefs {
     fun setPort(c: Context, v: Int) = p(c).edit().putInt("port", v).apply()
 
     fun key(c: Context): String = p(c).getString("key", "") ?: ""
-    fun setKey(c: Context, k: String) = p(c).edit().putString("key", Auth.normalize(k)).apply()
 
-    /** Sunucu tarafı: anahtar yoksa üret. İlk ServerService başlangıcında çağrılır. */
+    /**
+     * Anahtar diske hemen yazılıyor (apply değil commit). apply asenkron
+     * yazıyor; süreç arada ölürse anahtar kaybolur ve sunucu bir sonraki
+     * açılışta yenisini üretir - eşleşme sessizce bozulur.
+     */
+    fun setKey(c: Context, k: String) {
+        p(c).edit().putString("key", Auth.normalize(k)).commit()
+    }
+
+    /**
+     * Sunucu tarafı: anahtar yoksa üret.
+     *
+     * Yalnızca ServerService.onCreate çağırır. Arayüz anahtarı üretmez, sadece
+     * okur; iki ayrı yerin üretebilmesi anahtarın beklenmedik anda değişmesine
+     * açık kapı bırakıyordu.
+     */
     @Synchronized
     fun orCreateKey(c: Context): String {
         val k = key(c)

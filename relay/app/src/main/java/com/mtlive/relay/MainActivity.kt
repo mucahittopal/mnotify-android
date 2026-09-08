@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
@@ -283,7 +284,9 @@ private fun RoleCard(title: String, desc: String, onClick: () -> Unit) {
 
 @Composable
 fun ServerScreen(ctx: Context, onRoleReset: () -> Unit) {
-    var key by remember { mutableStateOf(Prefs.orCreateKey(ctx)) }
+    // Anahtarı servis üretir; ekran yalnızca okur. Servis daha yeni başladıysa
+    // bir an boş görünebilir, o yüzden kısa aralıkla tazeleniyor.
+    var key by remember { mutableStateOf(Prefs.key(ctx)) }
     var peers by remember { mutableStateOf(Bus.names()) }
     var settings by remember { mutableStateOf(false) }
 
@@ -291,11 +294,13 @@ fun ServerScreen(ctx: Context, onRoleReset: () -> Unit) {
     LaunchedEffect(Unit) {
         while (true) {
             peers = Bus.names()
+            if (key.isBlank()) key = Prefs.key(ctx)
             delay(2000)
         }
     }
 
     if (settings) {
+        BackHandler { settings = false }
         SettingsScreen(ctx, "server", { settings = false }, onRoleReset)
         return
     }
@@ -464,11 +469,13 @@ fun ClientScreen(onRoleReset: () -> Unit) {
     }
 
     if (settings) {
+        BackHandler { settings = false }
         SettingsScreen(ctx, "client", { settings = false }, onRoleReset)
         return
     }
 
     val current = open
+    if (current != null) BackHandler { open = null }
     val chat = remember(tick, current) {
         current?.takeIf { it.isNotBlank() }?.let { Chats.get(it) }
     }
