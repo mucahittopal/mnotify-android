@@ -2,6 +2,8 @@ package com.mtlive.relay
 
 import android.annotation.SuppressLint
 import android.app.Service
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothServerSocket
 import android.content.Intent
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -14,17 +16,13 @@ import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.io.PrintWriter
 import java.net.ServerSocket
-import java.net.Socket
 import kotlin.concurrent.thread
 
 class ServerService : Service() {
 
     private var server: ServerSocket? = null
+    private var btServer: BluetoothServerSocket? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var wake: PowerManager.WakeLock? = null
 
@@ -51,6 +49,7 @@ class ServerService : Service() {
             .apply { acquire() }
 
         thread { accept() }
+        thread { acceptBt() }
         // Soketi ayakta tutan nabiz artik pil ve sinyal de tasiyor.
         thread {
             while (running) {
@@ -66,7 +65,8 @@ class ServerService : Service() {
                 server = ServerSocket(Prefs.port(this))
                 while (running) {
                     val s = server!!.accept()
-                    thread { handle(s) }
+                    s.keepAlive = true
+                    thread { serve(TcpLink(s, s.inetAddress?.hostAddress ?: "wifi")) }
                 }
             } catch (e: Exception) {
                 try {
@@ -78,29 +78,53 @@ class ServerService : Service() {
         }
     }
 
-    private fun handle(sock: Socket) {
-        sock.keepAlive = true
-        val out = PrintWriter(OutputStreamWriter(sock.getOutputStream(), "UTF-8"))
-        val br = BufferedReader(InputStreamReader(sock.getInputStream(), "UTF-8"))
-        val peer = Bus.Peer(out)
+    /**
+     * Hotspot kapaliyken istemcinin baglanabilmesi icin RFCOMM dinleyicisi.
+     * TCP ile ayni protokolu konusur, tek fark tasiyici.
+     */
+    @SuppressLint("MissingPermission")
+    private fun acceptBt() {
+        while (running) {
+            try {
+                val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+                if (adapter == null || !adapter.isEnabled || !Prefs.bluetooth(this)) {
+                    Thread.sleep(10000)
+                    continue
+                }
+                val srv = adapter.listenUsingRfcommWithServiceRecord("Relay", RELAY_UUID)
+                btServer = srv
+                while (running) {
+                    val s = srv.accept()
+                    thread { serve(BtLink(s, s.remoteDevice?.address ?: "bluetooth")) }
+                }
+            } catch (e: Exception) {
+                try {
+                    btServer?.close()
+                } catch (ignored: Exception) {
+                }
+                Thread.sleep(5000)
+            }
+        }
+    }
+
+    /** Tasiyicidan bagimsiz oturum: el sikis, sonra komutlari isle. */
+    private fun serve(link: Link) {
+        val peer = Bus.Peer(link.writer)
         try {
-            if (!handshake(sock, br, peer)) return
+            if (!handshake(link, peer)) return
             Bus.add(peer)
             refreshNotif()
             // Istemci pil/sinyali beklemeden gorsun.
             peer.write(deviceStatus().toString())
             while (running) {
-                val l = br.readLine() ?: break
+                val l = link.reader.readLine() ?: break
                 if (l.isNotBlank()) cmd(peer, JSONObject(l))
             }
         } catch (e: Exception) {
         } finally {
             Bus.remove(peer)
             refreshNotif()
-            try {
-                sock.close()
-            } catch (ignored: Exception) {
-            }
+            link.close()
         }
     }
 
@@ -108,13 +132,13 @@ class ServerService : Service() {
      * Sunucu nonce yollar, istemci paylasilan anahtarla imzalar.
      * Anahtar agdan gecmez. Yanlis imza veya surum uyusmazliginda baglanti kapanir.
      */
-    private fun handshake(sock: Socket, br: BufferedReader, peer: Bus.Peer): Boolean {
+    private fun handshake(link: Link, peer: Bus.Peer): Boolean {
         // El sikismanin takilip soket sizdirmasini onlemek icin kisa zaman asimi.
-        sock.soTimeout = 10000
+        link.timeout(10000)
         val nonce = Auth.nonce()
         peer.write(msg("hello", "v" to PROTO, "nonce" to nonce).toString())
 
-        val line = br.readLine() ?: return false
+        val line = link.reader.readLine() ?: return false
         val o = try {
             JSONObject(line)
         } catch (e: Exception) {
@@ -131,9 +155,9 @@ class ServerService : Service() {
         }
 
         peer.authed = true
-        peer.name = o.optString("name")
+        peer.name = o.optString("name").ifBlank { "istemci" } + " (${link.kind})"
         peer.write(msg("ready", "seq" to Journal.current()).toString())
-        sock.soTimeout = 0
+        link.timeout(0)
         return true
     }
 
@@ -294,6 +318,10 @@ class ServerService : Service() {
         running = false
         try {
             server?.close()
+        } catch (ignored: Exception) {
+        }
+        try {
+            btServer?.close()
         } catch (ignored: Exception) {
         }
         wifiLock?.release()

@@ -19,6 +19,7 @@ import java.io.File
 import java.io.PrintWriter
 import java.security.SecureRandom
 import java.util.Collections
+import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -26,6 +27,12 @@ const val DEFAULT_PORT = 8765
 
 /** Protokol surumu. Iki taraf esit degilse el sikisma reddedilir. */
 const val PROTO = 1
+
+/**
+ * RFCOMM servis kaydinin UUID'si. Sabit ve bu uygulamaya ozel; istemci eslesmis
+ * cihazlarda bu UUID'yi arayarak sunucuyu buluyor.
+ */
+val RELAY_UUID: UUID = UUID.fromString("f47b8d20-7c3a-4e6f-9b21-5a0c1d3e8f42")
 
 fun msg(t: String, vararg kv: Pair<String, Any?>): JSONObject {
     val o = JSONObject().put("t", t).put("ts", System.currentTimeMillis())
@@ -64,6 +71,17 @@ object Prefs {
 
     fun historyDays(c: Context): Int = p(c).getInt("days", 3)
     fun setHistoryDays(c: Context, v: Int) = p(c).edit().putInt("days", v).apply()
+
+    /** Hotspot kapaliyken Bluetooth RFCOMM'a dusulsun mu. */
+    fun bluetooth(c: Context): Boolean = p(c).getBoolean("bt", true)
+    fun setBluetooth(c: Context, v: Boolean) = p(c).edit().putBoolean("bt", v).apply()
+
+    /**
+     * En son basariyla baglanilan Bluetooth cihazinin adresi. Eslesmis cihaz
+     * listesi uzunsa her seferinde hepsini denemek dakikalar suruyor.
+     */
+    fun btDevice(c: Context): String = p(c).getString("btdev", "") ?: ""
+    fun setBtDevice(c: Context, v: String) = p(c).edit().putString("btdev", v).apply()
 }
 
 /**

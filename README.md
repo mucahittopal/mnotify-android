@@ -61,6 +61,8 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Konuşma bazlı gruplanmış mesaj listesi | ✅ |
 | Sunucu telefonun pil ve sinyal durumu | ✅ |
 | Rehber senkronizasyonu ve kişi seçici | ✅ |
+| Hotspot kapalıyken Bluetooth'a düşme | ✅ |
+| Aynı anda birden fazla istemci | ✅ |
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
 | Uzaktan çağrı cevaplama ve kapatma | ✅ |
 | Uzaktan arama başlatma | ✅ |
@@ -120,15 +122,16 @@ içermiyor ama mimarisi engellemiyor.
 │                         │              │                         │
 │  SmsReceiver            │              │  ClientService          │
 │  CallReceiver           │              │      │                  │
-│      │                  │   TCP :8765  │      ▼                  │
+│      │                  │  TCP :8765   │      ▼                  │
 │      ▼                  │◄────────────►│  Notif + Compose UI     │
-│  Bus (broadcast)        │   JSONL      │                         │
-│      │                  │              │  otomatik reconnect     │
+│  Bus (broadcast)        │  veya RFCOMM │                         │
+│      │                  │    JSONL     │  otomatik reconnect     │
 │      ▼                  │              │                         │
 │  ServerService          │              │                         │
 │  ServerSocket           │              │                         │
 └─────────────────────────┘              └─────────────────────────┘
       hotspot ──────────────────────────────────► bağlı
+      (kapalıysa eşleşmiş Bluetooth cihazı üzerinden RFCOMM)
 ```
 
 **Rol seçimi** ilk açılışta yapılır ve `SharedPreferences`'a yazılır.
@@ -149,6 +152,15 @@ kayıt kaybolmaz.
 tekrar dener; anahtar reddedilmişse 15 saniye bekler. Bağlandığında önce
 `resume` ile birikenleri, sonra `sync` ile son 3 günün SMS geçmişini çeker.
 En son işlediği `seq` değerini `SharedPreferences`'a yazar.
+
+**Taşıyıcı** iki seçenekli. Önce hotspot üzerinden TCP denenir; kurulamazsa
+istemci eşleşmiş Bluetooth cihazları üzerinden RFCOMM'a düşer. Protokol
+(el sıkışma dahil) taşıyıcıdan bağımsız — ikisi de `Link` arayüzünü konuşur,
+aynı JSONL akar. Sunucu her iki dinleyiciyi de aynı anda açık tutar.
+
+Bluetooth yolu **tarama yapmaz**, yalnızca daha önce eşleştirilmiş cihazları
+dener. Bağlanamayan her cihaz için RFCOMM saniyeler sürdüğünden en son çalışan
+adres başa alınır ve `SharedPreferences`'a yazılır. Ayarlardan kapatılabilir.
 
 **Sunucu IP'si** hotspot'un varsayılan ağ geçidinden otomatik bulunur
 (`ConnectivityManager.getLinkProperties`). Bulamazsa `192.168.43.1` denenir.
@@ -332,6 +344,7 @@ adb shell pm clear com.mtlive.relay
 | `READ_CONTACTS` | Server | Numaradan isim çözmek |
 | `ANSWER_PHONE_CALLS` | Server | Uzaktan çağrı cevaplama ve kapatma |
 | `CALL_PHONE` | Server | Uzaktan arama başlatma (`placeCall`) |
+| `BLUETOOTH_CONNECT` | İkisi | Hotspot kapalıyken RFCOMM yedeği (API 31+) |
 | `INTERNET` | İkisi | TCP soket |
 | `ACCESS_NETWORK_STATE` | Client | Ağ geçidi IP'sini bulmak |
 | `WAKE_LOCK` | İkisi | Uykuda soketi ayakta tutmak |
@@ -347,6 +360,10 @@ adb shell pm clear com.mtlive.relay
   yalnızca relay arayüzünde görünür, eski telefonun kendi mesaj uygulamasında
   görünmez.
 - **MMS desteklenmiyor.** Sadece metin SMS.
+- **Bluetooth yedeği önceden eşleştirme istiyor.** Tarama yapılmıyor; iki cihaz
+  Android ayarlarından birbiriyle eşleştirilmiş olmalı. RFCOMM bant genişliği
+  WiFi'nin çok altında, büyük `backlog` ve rehber senkronu belirgin şekilde
+  yavaş. Menzil de kısa. Hotspot açıksa TCP tercih edilir.
 - **Çağrı kontrolü üretici katmanına takılabilir.** `acceptRingingCall()` ve
   `endCall()` API 29'da deprecate edildi; yerlerine gelen `InCallService` yolu
   varsayılan telefon uygulaması olmayı gerektiriyor. `ANSWER_PHONE_CALLS` ile
@@ -379,7 +396,7 @@ adb shell pm clear com.mtlive.relay
 
 **Orta vadeli**
 
-- [ ] Bluetooth RFCOMM'a fallback (hotspot kapalıyken)
+- [x] Bluetooth RFCOMM'a fallback (hotspot kapalıyken)
 - [x] Çoklu istemci desteği (tablet ve telefon aynı anda)
 - [x] Rehber senkronizasyonu
 - [x] Sunucu tarafında mesaj kuyruğu (istemci bağlı değilken biriktirme)
@@ -405,6 +422,7 @@ adb shell pm clear com.mtlive.relay
     │       ├── java/com/mtlive/relay/
     │       │   ├── Core.kt          Prefs, Auth, Journal, Bus, Notif
     │       │   ├── Chats.kt         istemcide konuşma deposu + rehber kopyası
+    │       │   ├── Link.kt          taşıyıcı soyutlaması (TCP / Bluetooth)
     │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver
     │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
@@ -434,6 +452,7 @@ adb shell pm clear com.mtlive.relay
 | Arayüz | `MainActivity.kt` → `ClientUi()` |
 | Ayarlar | `MainActivity.kt` → `SettingsUi()` |
 | Bağlantı davranışı | `ClientService.loop()` |
+| Yeni taşıyıcı eklemek | `Link.kt` + iki servisin accept/connect kısmı |
 
 ## Notlar
 

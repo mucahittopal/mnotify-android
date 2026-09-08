@@ -1,15 +1,14 @@
 package com.mtlive.relay
 
+import android.annotation.SuppressLint
 import android.app.Service
+import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.io.PrintWriter
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -96,46 +95,20 @@ class ClientService : Service() {
 
     private fun loop() {
         while (running) {
-            val h = host()
             // Anahtar yanlissa saniyede bir denemenin anlami yok, uzun bekle.
             var wait = 3000L
-            try {
-                Socket().apply {
-                    connect(InetSocketAddress(h, Prefs.port(this@ClientService)), 6000)
-                    keepAlive = true
-                }.use { s ->
-                    val w = PrintWriter(OutputStreamWriter(s.getOutputStream(), "UTF-8"))
-                    val br = BufferedReader(InputStreamReader(s.getInputStream(), "UTF-8"))
-                    if (!handshake(s, br, w)) {
-                        wait = 15000L
-                        return@use
-                    }
+            // Once hotspot uzerinden TCP, olmazsa eslesmis cihazlar uzerinden RFCOMM.
+            val link = connectTcp() ?: connectBt()
 
-                    out = w
-                    connected = true
-                    authError = null
-                    lastHost = h
-                    refreshNotif()
-                    onEvent?.invoke(msg("_state", "ok" to true))
-
-                    // Once bagli olmadigimiz surede birikenler, sonra SMS gecmisi.
-                    send(msg("resume", "since" to Prefs.seq(this)))
-                    send(
-                        msg(
-                            "sync",
-                            "since" to System.currentTimeMillis() -
-                                    Prefs.historyDays(this) * 86400000L
-                        )
-                    )
-                    send(msg("contacts_sync"))
-
-                    while (running) {
-                        val l = br.readLine() ?: break
-                        if (l.isNotBlank()) dispatch(JSONObject(l))
-                    }
+            if (link != null) {
+                try {
+                    if (handshake(link)) session(link) else wait = 15000L
+                } catch (e: Exception) {
+                } finally {
+                    link.close()
                 }
-            } catch (e: Exception) {
             }
+
             connected = false
             out = null
             serverStatus = null
@@ -145,9 +118,86 @@ class ClientService : Service() {
         }
     }
 
+    private fun connectTcp(): Link? = try {
+        val h = host()
+        val s = Socket().apply {
+            connect(InetSocketAddress(h, Prefs.port(this@ClientService)), 6000)
+            keepAlive = true
+        }
+        TcpLink(s, h)
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Hotspot kapaliyken yedek yol. Yalnizca eslesmis cihazlar denenir, tarama
+     * yapilmaz - cihazlarin onceden eslestirilmis olmasi gerekiyor.
+     *
+     * Baglanamayan her cihaz icin RFCOMM yaklasik 10 saniye bekletiyor, bu
+     * yuzden en son calisan adres basa aliniyor.
+     */
+    @SuppressLint("MissingPermission")
+    private fun connectBt(): Link? {
+        if (!Prefs.bluetooth(this)) return null
+        val adapter = try {
+            getSystemService(BluetoothManager::class.java)?.adapter
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        if (!adapter.isEnabled) return null
+
+        val last = Prefs.btDevice(this)
+        val devices = try {
+            adapter.bondedDevices.orEmpty().sortedByDescending { it.address == last }
+        } catch (e: SecurityException) {
+            return null
+        }
+
+        for (dev in devices) {
+            if (!running) return null
+            try {
+                val s = dev.createRfcommSocketToServiceRecord(RELAY_UUID)
+                adapter.cancelDiscovery()
+                s.connect()
+                Prefs.setBtDevice(this, dev.address)
+                return BtLink(s, dev.name ?: dev.address)
+            } catch (ignored: Exception) {
+            }
+        }
+        return null
+    }
+
+    /** El sikisma bittikten sonraki asil oturum. Baglanti kopana kadar bloklar. */
+    private fun session(link: Link) {
+        out = link.writer
+        connected = true
+        authError = null
+        lastHost = link.label
+        refreshNotif()
+        onEvent?.invoke(msg("_state", "ok" to true))
+
+        // Once bagli olmadigimiz surede birikenler, sonra SMS gecmisi, sonra rehber.
+        send(msg("resume", "since" to Prefs.seq(this)))
+        send(
+            msg(
+                "sync",
+                "since" to System.currentTimeMillis() -
+                        Prefs.historyDays(this) * 86400000L
+            )
+        )
+        send(msg("contacts_sync"))
+
+        while (running) {
+            val l = link.reader.readLine() ?: break
+            if (l.isNotBlank()) dispatch(JSONObject(l))
+        }
+    }
+
     /** Sunucunun nonce'unu paylasilan anahtarla imzalar. Bkz. ServerService.handshake. */
-    private fun handshake(s: Socket, br: BufferedReader, w: PrintWriter): Boolean {
-        s.soTimeout = 10000
+    private fun handshake(link: Link): Boolean {
+        val br = link.reader
+        val w = link.writer
+        link.timeout(10000)
         val hello = JSONObject(br.readLine() ?: return false)
         if (hello.optString("t") != "hello") return false
 
@@ -181,7 +231,7 @@ class ClientService : Service() {
         // Sunucu yeniden kurulduysa gunlugu sifirdan basliyor; biz ilerideysek geri sar.
         if (reply.optLong("seq") < Prefs.seq(this)) Prefs.setSeq(this, 0)
 
-        s.soTimeout = 0
+        link.timeout(0)
         return true
     }
 

@@ -31,6 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -103,6 +104,10 @@ class MainActivity : ComponentActivity() {
         val list = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list += Manifest.permission.POST_NOTIFICATIONS
+        }
+        // Hotspot kapaliyken RFCOMM'a dusmek icin; iki rol de kullaniyor.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            list += Manifest.permission.BLUETOOTH_CONNECT
         }
         if (role == "server") list += listOf(
             Manifest.permission.RECEIVE_SMS,
@@ -442,6 +447,7 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
     var port by remember { mutableStateOf(Prefs.port(ctx).toString()) }
     var days by remember { mutableStateOf(Prefs.historyDays(ctx).toString()) }
     var key by remember { mutableStateOf(Prefs.key(ctx)) }
+    var bt by remember { mutableStateOf(Prefs.bluetooth(ctx)) }
 
     Column(
         Modifier.fillMaxSize().padding(24.dp),
@@ -467,12 +473,28 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
             label = { Text("Eslesme anahtari") }, singleLine = true
         )
 
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Bluetooth yedegi")
+                Text(
+                    "Hotspot kapaliysa eslesmis cihaz uzerinden baglan.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(bt, { bt = it })
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({
                 Prefs.setHost(ctx, host.trim())
                 Prefs.setPort(ctx, port.toIntOrNull()?.coerceIn(1, 65535) ?: DEFAULT_PORT)
                 Prefs.setHistoryDays(ctx, days.toIntOrNull()?.coerceIn(1, 90) ?: 3)
                 Prefs.setKey(ctx, key)
+                Prefs.setBluetooth(ctx, bt)
                 // Yeni ayarlarla baglanmasi icin dongunun bastan kurulmasi gerekiyor.
                 ctx.stopService(Intent(ctx, ClientService::class.java))
                 ctx.startForegroundService(Intent(ctx, ClientService::class.java))
