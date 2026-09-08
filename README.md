@@ -176,24 +176,23 @@ bir dal eklemek yeterli.
 ### Gereksinimler
 
 - Android Studio Ladybug veya üstü
-- JDK 17
+- JDK 17 veya üstü (JDK 21 ile test edildi)
 - Android SDK 35 (compileSdk), minimum çalışma sürümü Android 10 / API 29
 
 ### Derleme
 
-Gradle wrapper JAR repoda yok. Android Studio ilk Sync'te kendisi indirir.
+Gradle wrapper (8.12) repoda gömülü, ayrıca kurulum gerekmiyor.
 
 ```bash
-git clone <repo>
-cd relay
+git clone https://github.com/mucahittopal/two-device-notif-android.git
+cd two-device-notif-android/relay
 ```
 
-Android Studio ile: **Open** → klasörü seç → Sync → **Build > Build APK(s)**
+Android Studio ile: **Open** → `relay` klasörünü seç → Sync → **Build > Build APK(s)**
 
 Komut satırı ile:
 
 ```bash
-gradle wrapper
 ./gradlew assembleDebug
 ```
 
@@ -203,6 +202,12 @@ gradle wrapper
 
 ```properties
 sdk.dir=/home/KULLANICI/Android/Sdk
+```
+
+Windows'ta:
+
+```properties
+sdk.dir=C\:/Users/KULLANICI/AppData/Local/Android/Sdk
 ```
 
 ### Yükleme
@@ -306,21 +311,29 @@ adb shell pm clear com.mtlive.relay
 ## Proje yapısı
 
 ```
-relay/
-├── app/
-│   ├── build.gradle.kts
-│   └── src/main/
-│       ├── AndroidManifest.xml
-│       ├── java/com/mtlive/relay/
-│       │   ├── Core.kt            Prefs, Bus, Sms, Contacts, Notif
-│       │   ├── Receivers.kt       SmsReceiver, CallReceiver, BootReceiver
-│       │   ├── ServerService.kt   ServerSocket, komut işleme, SMS gönderme
-│       │   ├── ClientService.kt   reconnect döngüsü, bildirim üretimi
-│       │   └── MainActivity.kt    Compose arayüz, rol seçimi
-│       └── res/values/
-├── build.gradle.kts
-├── settings.gradle.kts
-└── gradle.properties
+.
+├── README.md
+└── relay/                          Android projesi (Studio bunu açar)
+    ├── app/
+    │   ├── build.gradle.kts
+    │   ├── proguard-rules.pro
+    │   └── src/main/
+    │       ├── AndroidManifest.xml
+    │       ├── java/com/mtlive/relay/
+    │       │   ├── Core.kt          Prefs, Bus, Sms, Contacts, Notif
+    │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver
+    │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
+    │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
+    │       │   └── MainActivity.kt  Compose arayüz, rol seçimi
+    │       └── res/
+    │           ├── drawable/        vektör ikonlar (launcher + bildirim)
+    │           ├── mipmap-anydpi-v26/
+    │           └── values/
+    ├── gradle/wrapper/              wrapper 8.12 (JAR dahil)
+    ├── gradlew  gradlew.bat
+    ├── build.gradle.kts
+    ├── settings.gradle.kts
+    └── gradle.properties
 ```
 
 **Nereye dokunulur**

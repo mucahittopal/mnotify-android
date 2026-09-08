@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- SIM'li telefon -->
+    <path
+        android:pathData="M27,30 L37,30 A5,5 0 0 1 42,35 L42,73 A5,5 0 0 1 37,78 L27,78 A5,5 0 0 1 22,73 L22,35 A5,5 0 0 1 27,30 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineJoin="round" />
+
+    <!-- ikinci telefon -->
+    <path
+        android:pathData="M71,30 L81,30 A5,5 0 0 1 86,35 L86,73 A5,5 0 0 1 81,78 L71,78 A5,5 0 0 1 66,73 L66,35 A5,5 0 0 1 71,30 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineJoin="round" />
+
+    <!-- sunucu -> istemci -->
+    <path
+        android:pathData="M46,46 L62,46 M57,41 L62,46 L57,51"
+        android:strokeColor="#7FDBDA"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- istemci -> sunucu -->
+    <path
+        android:pathData="M62,62 L46,62 M51,57 L46,62 L51,67"
+        android:strokeColor="#7FDBDA"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -1,0 +1,18 @@
+# Varsayilan: metin dosyalarini depoda LF tut
+* text=auto eol=lf
+
+# Kabuk betikleri her platformda LF olmali
+*.sh    text eol=lf
+gradlew text eol=lf
+
+# Windows betikleri CRLF
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# Ikili dosyalar
+*.jar      binary
+*.png      binary
+*.jpg      binary
+*.keystore binary
+*.jks      binary
+*.apk      binary
