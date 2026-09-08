@@ -65,6 +65,8 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Aynı WiFi ağı üzerinden çalışma (hotspot gerekmez) | ✅ |
 | Hotspot kapalıyken Bluetooth'a düşme | ✅ |
 | mDNS ile sunucuyu otomatik bulma | ✅ |
+| Ayarlardan sunucu/istemci rolünü değiştirme | ✅ |
+| Cihazın kendi bildirim ve zil seslerini kullanma | ✅ |
 | Aynı anda birden fazla istemci | ✅ |
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
 | Uzaktan çağrı cevaplama ve kapatma | ✅ |
@@ -196,6 +198,42 @@ istemci varken alınır; Bluetooth istemcisi veya hiç istemci yokken bırakıl�
 ve 20 saniyede bir `status` göndererek soketin ölmesini engeller. Bu mesaj aynı
 zamanda sunucu telefonun pil seviyesini ve sinyal gücünü taşır; istemci bunu
 bildirim satırında ve arayüzde gösterir.
+
+## Bildirimler
+
+Ekran kapalıyken sessiz bir bildirim görünmez olduğu için sesler açıkça
+tanımlanıyor ve cihazın kendi ayarları kullanılıyor:
+
+| Kanal | Önem | Ses | Kullanım |
+|---|---|---|---|
+| `relay_bg` | MIN | yok | servisi ayakta tutan kalıcı bildirim |
+| `relay_sms_v2` | HIGH | cihazın **bildirim sesi** | gelen SMS |
+| `relay_call_v2` | HIGH | cihazın **zil sesi** | gelen çağrı |
+
+Çağrı bildirimi `CallStyle` kullanıyor, yani sistem onu gerçek bir çağrı gibi
+gösteriyor: kilit ekranında cevapla/reddet düğmeleriyle ve `USAGE_NOTIFICATION_RINGTONE`
+ses akışıyla. Çalarken ayrıca **tam ekran niyeti** veriliyor; izin verilmemişse
+sistem sessizce yüksek öncelikli bildirime düşürüyor.
+
+Kanal ayarları oluşturulduktan sonra değiştirilemediği için ses eklenirken kanal
+kimlikleri `_v2` ile yenilendi, eskiler siliniyor.
+
+Mesaj bildirimi `MessagingStyle` ile son sekiz mesajı birlikte gösteriyor ve
+`RemoteInput` ile içinden cevap yazılabiliyor. İlk eşleşmede kuyruk baştan
+oynatıldığı için **10 dakikadan eski olaylar sessiz eklenir** — yoksa günler
+öncesinin mesajları için bildirim yağmuru oluyordu.
+
+## Arayüz
+
+Material 3. Android 12+ cihazlarda sistem duvar kağıdından türetilen dinamik
+renkler, altında uygulama ikonunun turkuazına dayanan açık/koyu tema.
+
+- Konuşma listesi: baş harf avatarı, son mesaj, saat
+- Konuşma: hizalanmış mesaj balonları
+- Bağlantı durumu: yeşil/kırmızı şerit, sunucunun pili ve sinyali
+- Sunucu ekranı: anahtar (tek aralıklı yazı tipi) ve kare kod
+- Ayarlar: **rol buradan değiştirilebilir** (sunucu ⇄ istemci); gösterilen
+  alanlar role göre değişir ve her iki rol de ayarlara girebilir
 
 ## Protokol
 
@@ -505,6 +543,7 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
     │       │   ├── Pairing.kt       QR yükü: anahtar + adres + port
     │       │   ├── Qr.kt            kare kod üretimi ve kamera okuyucu
     │       │   ├── Discovery.kt     mDNS ilanı ve keşfi
+    │       │   ├── Theme.kt         Material 3 renk şeması
     │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver
     │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
@@ -530,11 +569,11 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 | Eşleşme kare kodu | `Pairing.kt` (yük) + `Qr.kt` (üretim/okuma) |
 | Kuyruk davranışı | `Core.kt` → `Journal` |
 | Yeni telefon olayı yakalamak | `Receivers.kt` + manifest `<receiver>` |
-| Bildirim görünümü | `Core.kt` → `Notif` |
+| Bildirim görünümü ve sesleri | `Core.kt` → `Notif` |
 | Konuşma gruplama / tekrar eleme | `Chats.kt` → `Chats` |
 | Rehber kopyası ve kişi arama | `Chats.kt` → `Directory` |
-| Arayüz | `MainActivity.kt` → `ClientUi()` |
-| Ayarlar | `MainActivity.kt` → `SettingsUi()` |
+| Arayüz | `MainActivity.kt` → `ClientScreen()` |
+| Ayarlar ve rol değişimi | `MainActivity.kt` → `SettingsScreen()` |
 | Bağlantı davranışı | `ClientService.loop()` |
 | Yeni taşıyıcı eklemek | `Link.kt` + iki servisin accept/connect kısmı |
 | Taşıyıcı sırası / geri çekilme | `ClientService.connect()` |

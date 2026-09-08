@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
@@ -320,23 +322,60 @@ object Contacts {
 
 object Notif {
     const val BG = "relay_bg"
-    const val SMS_CH = "relay_sms"
-    const val CALL_CH = "relay_call"
+
+    // Kanal ayarları oluşturulduktan sonra değiştirilemiyor. Ses eklendiği için
+    // yeni kimlik gerekti; eskiler siliniyor ki ayarlarda ikisi birden durmasın.
+    const val SMS_CH = "relay_sms_v2"
+    const val CALL_CH = "relay_call_v2"
+
     const val ID_CALL = 50
     const val ID_ALERT = 51
 
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
+        listOf("relay_sms", "relay_call").forEach {
+            runCatching { nm.deleteNotificationChannel(it) }
+        }
+
         nm.createNotificationChannel(
-            NotificationChannel(BG, "Servis", NotificationManager.IMPORTANCE_MIN)
+            NotificationChannel(BG, "Servis", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "Bağlantıyı ayakta tutan kalıcı bildirim"
+                setShowBadge(false)
+            }
         )
+
+        // Cihazın kendi bildirim sesi. Ekran kapalıyken sessiz bir bildirim
+        // görünmez olduğu için ses ve titreşim burada açıkça veriliyor.
         nm.createNotificationChannel(
-            NotificationChannel(SMS_CH, "Mesaj", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(SMS_CH, "Mesaj", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Diğer telefona gelen SMS"
+                enableVibration(true)
+                enableLights(true)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
         )
+
+        // Çağrı için bildirim sesi değil, cihazın zil sesi kullanılıyor.
         nm.createNotificationChannel(
             NotificationChannel(CALL_CH, "Çağrı", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Diğer telefona gelen çağrı"
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0, 500, 300, 500, 300, 500)
+                vibrationPattern = longArrayOf(0, 700, 600, 700, 600, 700)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         )
     }
@@ -357,6 +396,30 @@ object Notif {
 
     fun update(c: Context, id: Int, t: String, s: String) =
         c.getSystemService(NotificationManager::class.java).notify(id, ongoing(c, t, s))
+
+    /**
+     * Sunucudan dönen hatalar ve gönderilemeyen mesajlar için. Özellikle çağrı
+     * kontrolü üretici katmanına takıldığında kullanıcı sessiz kalmasın diye.
+     */
+    fun alert(c: Context, title: String, text: String) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            ID_ALERT,
+            NotificationCompat.Builder(c, SMS_CH)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setSmallIcon(R.drawable.ic_stat_sms)
+                .setContentIntent(pi(c))
+                .setAutoCancel(true)
+                .build()
+        )
+
+    /** Bildirim butonu -> CallActionReceiver -> sunucuya komut. */
+    private fun act(c: Context, action: String) = PendingIntent.getBroadcast(
+        c, action.hashCode(),
+        Intent(c, CallActionReceiver::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
 
     /**
      * Konuşma bildirimi. MessagingStyle ile son mesajlar birlikte görünür ve
@@ -394,6 +457,8 @@ object Notif {
                 .setSmallIcon(R.drawable.ic_stat_sms)
                 .setContentIntent(pi(c))
                 .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .addAction(
                     NotificationCompat.Action.Builder(
                         R.drawable.ic_stat_sms, "Cevapla", reply
@@ -408,58 +473,33 @@ object Notif {
     }
 
     /**
-     * Sunucudan dönen hatalar ve gönderilemeyen mesajlar için. Özellikle çağrı
-     * kontrolü üretici katmanına takıldığında kullanıcı sessiz kalmasın diye.
-     */
-    fun alert(c: Context, title: String, text: String) =
-        c.getSystemService(NotificationManager::class.java).notify(
-            ID_ALERT,
-            NotificationCompat.Builder(c, SMS_CH)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-                .setSmallIcon(R.drawable.ic_stat_sms)
-                .setContentIntent(pi(c))
-                .setAutoCancel(true)
-                .build()
-        )
-
-    /** Bildirim butonu -> CallActionReceiver -> sunucuya komut. */
-    private fun act(c: Context, action: String) = PendingIntent.getBroadcast(
-        c, action.hashCode(),
-        Intent(c, CallActionReceiver::class.java).setAction(action),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-    )
-
-    /**
-     * Çağrı bildirimi. Çalıyorken cevapla/reddet, görüşme sırasında kapat.
-     * Bu telefonda ses yok; işlem diğer telefonda gerçekleşir.
+     * Çağrı bildirimi. CallStyle kullanıldığı için sistem bunu gerçek bir çağrı
+     * gibi gösteriyor: kilit ekranında tam ekran, cihazın zil sesiyle.
+     *
+     * Ses bu telefonda yok; cevaplama ve kapatma diğer telefonda gerçekleşir.
      */
     fun call(c: Context, who: String, state: String) {
+        val person = Person.Builder().setName(who).setImportant(true).build()
         val ringing = state == "RINGING"
+
         val b = NotificationCompat.Builder(c, CALL_CH)
-            .setContentTitle(
-                when (state) {
-                    "RINGING" -> "Gelen çağrı"
-                    "DIALING" -> "Aranıyor"
-                    else -> "Görüşme sürüyor"
-                }
-            )
-            .setContentText(who)
             .setSmallIcon(R.drawable.ic_stat_call)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true)
             .setContentIntent(pi(c))
+            .setStyle(
+                if (ringing) NotificationCompat.CallStyle.forIncomingCall(
+                    person, act(c, CallActionReceiver.HANGUP), act(c, CallActionReceiver.ANSWER)
+                ) else NotificationCompat.CallStyle.forOngoingCall(
+                    person, act(c, CallActionReceiver.HANGUP)
+                )
+            )
 
-        if (ringing) b.addAction(
-            R.drawable.ic_stat_call, "Cevapla", act(c, CallActionReceiver.ANSWER)
-        )
-        b.addAction(
-            R.drawable.ic_stat_call,
-            if (ringing) "Reddet" else "Kapat",
-            act(c, CallActionReceiver.HANGUP)
-        )
+        // Ekran kapalıyken uyansın diye tam ekran niyeti. İzin verilmemişse
+        // sistem bunu sessizce yüksek öncelikli bildirime düşürüyor.
+        if (ringing) b.setFullScreenIntent(pi(c), true)
+        if (state == "DIALING") b.setContentText("Aranıyor")
 
         c.getSystemService(NotificationManager::class.java).notify(ID_CALL, b.build())
     }

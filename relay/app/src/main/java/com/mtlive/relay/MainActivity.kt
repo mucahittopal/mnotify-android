@@ -10,11 +10,14 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -23,19 +26,42 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,16 +71,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
 
@@ -62,16 +92,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        enableEdgeToEdge()
 
         perms = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) {}
-        // Rol biliniyorsa hemen iste, bilinmiyorsa seçimden sonra.
         Prefs.role(this).takeIf { it.isNotBlank() }?.let { ask(it) }
         ensureService()
 
         setContent {
-            MaterialTheme {
+            RelayTheme {
                 var role by remember { mutableStateOf(Prefs.role(this)) }
                 var keyed by remember { mutableStateOf(Prefs.key(this).isNotBlank()) }
 
@@ -79,6 +109,7 @@ class MainActivity : ComponentActivity() {
                     role.isBlank() -> RolePicker { r ->
                         Prefs.setRole(this, r)
                         role = r
+                        keyed = Prefs.key(this).isNotBlank()
                         ask(r)
                         // İstemci önce anahtarı girmeli, servisi ondan sonra başlatıyoruz.
                         if (r == "server") startForegroundService(
@@ -86,15 +117,15 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    role == "server" -> ServerUi(this)
+                    role == "server" -> ServerScreen(this) { role = "" }
 
-                    !keyed -> KeyEntry(this) { k ->
+                    !keyed -> PairScreen(this) { k ->
                         Prefs.setKey(this, k)
                         keyed = true
                         startForegroundService(Intent(this, ClientService::class.java))
                     }
 
-                    else -> ClientUi()
+                    else -> ClientScreen { role = "" }
                 }
             }
         }
@@ -107,9 +138,6 @@ class MainActivity : ComponentActivity() {
      * başlatılıyordu. Uygulama zorla kapatıldıktan (veya süreç öldükten) sonra
      * açıldığında arayüz çiziliyor ama hiçbir şey bağlanmıyordu. START_STICKY
      * çoğu durumda kurtarıyor, force-stop sonrası kurtarmıyor.
-     *
-     * startForegroundService çalışan bir servise yalnızca onStartCommand yollar,
-     * yani tekrar çağrılması zararsız.
      */
     private fun ensureService() {
         when (Prefs.role(this)) {
@@ -122,7 +150,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * İstemcinin SMS ve çağrı izinlerine ihtiyacı yok - işi sunucu yapıyor.
-     * Her cihazdan yalnızca rolünün gerektirdiği izinler istenir.
+     * Her cihazdan yalnızca rolünün gerektirdiği izinler isteniyor.
      */
     private fun ask(role: String) {
         val list = mutableListOf<String>()
@@ -147,30 +175,119 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// ------------------------------------------------------------- ortak parçalar
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Bar(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable () -> Unit = {}
+) {
+    TopAppBar(
+        title = { Text(title, fontWeight = FontWeight.SemiBold) },
+        navigationIcon = {
+            if (onBack != null) IconButton(onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri")
+            }
+        },
+        actions = { actions() }
+    )
+}
+
+/** Bağlantı durumunu tek bakışta veren renkli şerit. */
+@Composable
+private fun StatusStrip(ok: Boolean, detail: String) {
+    val bg = if (ok) MaterialTheme.colorScheme.primaryContainer
+    else MaterialTheme.colorScheme.errorContainer
+    val fg = if (ok) MaterialTheme.colorScheme.onPrimaryContainer
+    else MaterialTheme.colorScheme.onErrorContainer
+
+    Surface(color = bg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(8.dp).background(fg, CircleShape))
+            Spacer(Modifier.size(10.dp))
+            Text(detail, color = fg, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** İsmin baş harfiyle daire. Rehber fotoğrafı istemciye gelmiyor. */
+@Composable
+private fun Avatar(name: String) {
+    val letter = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    Box(
+        Modifier.size(42.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            letter,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
+}
+
+// ------------------------------------------------------------- rol seçimi
+
 @Composable
 fun RolePicker(pick: (String) -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Spacer(Modifier.height(48.dp))
-        Text("Bu cihaz hangisi?", style = MaterialTheme.typography.headlineSmall)
-        Button({ pick("server") }, Modifier.fillMaxWidth()) {
-            Text("Eski telefon (SIM var)")
-        }
-        Button({ pick("client") }, Modifier.fillMaxWidth()) {
-            Text("İkinci telefon (SIM yok)")
+    Scaffold(topBar = { Bar("Relay") }) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                "Bu cihaz hangisi?",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                "Aynı uygulama iki telefona da kurulur. SIM'in takılı olduğu " +
+                        "telefon sunucu, diğeri istemci olur.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            RoleCard(
+                "SIM'li telefon",
+                "Mesajları ve çağrıları yakalar, diğerine iletir."
+            ) { pick("server") }
+            RoleCard(
+                "İkinci telefon",
+                "Bildirimleri gösterir, buradan cevap yazılır."
+            ) { pick("client") }
         }
     }
 }
 
 @Composable
-fun ServerUi(ctx: Context) {
-    // Anahtar servis başlarken üretiliyor; kullanıcı bunu ikinci telefona yazacak.
+private fun RoleCard(title: String, desc: String, onClick: () -> Unit) {
+    ElevatedCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Column(Modifier.padding(20.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                desc,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------- sunucu ekranı
+
+@Composable
+fun ServerScreen(ctx: Context, onRoleReset: () -> Unit) {
     var key by remember { mutableStateOf(Prefs.orCreateKey(ctx)) }
     var peers by remember { mutableStateOf(Bus.names()) }
+    var settings by remember { mutableStateOf(false) }
 
-    // Bus gözlemlenebilir değil; ekran açıkken iki saniyede bir bakıyoruz.
+    // Bus gözlemlenebilir değil; ekran açıkken iki saniyede bir bakılıyor.
     LaunchedEffect(Unit) {
         while (true) {
             peers = Bus.names()
@@ -178,55 +295,87 @@ fun ServerUi(ctx: Context) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Spacer(Modifier.height(48.dp))
-        Text("Sunucu aktif", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(12.dp))
-        Text("Hotspot açık kalmalı. Port ${Prefs.port(ctx)} dinleniyor.")
+    if (settings) {
+        SettingsScreen(ctx, "server", { settings = false }, onRoleReset)
+        return
+    }
 
-        Spacer(Modifier.height(12.dp))
-        Text(
-            if (peers.isEmpty()) "Bağlı istemci yok."
-            else "Bağlı istemciler: " + peers.joinToString(", ")
-        )
+    val payload = remember(key) { Pairing.encode(key, Pairing.localIp(), Prefs.port(ctx)) }
+    val qr = remember(payload) { qrBitmap(payload) }
 
-        // QR anahtarın yanında IP ve portu da taşıyor, istemci tahmin etmesin.
-        val payload = remember(key) {
-            Pairing.encode(key, Pairing.localIp(), Prefs.port(ctx))
+    Scaffold(topBar = {
+        Bar("Sunucu") {
+            IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Ayarlar") }
         }
-        val qr = remember(payload) { qrBitmap(payload) }
+    }) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            StatusStrip(
+                ok = peers.isNotEmpty(),
+                detail = if (peers.isEmpty()) "Port ${Prefs.port(ctx)} dinleniyor, istemci yok"
+                else "Bağlı: " + peers.joinToString(", ")
+            )
 
-        Spacer(Modifier.height(24.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier.fillMaxWidth().padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("Eşleşme anahtarı")
-                Text(key, style = MaterialTheme.typography.headlineMedium)
-                Spacer(Modifier.height(12.dp))
-                qr?.let {
-                    Image(it.asImageBitmap(), "Eşleşme kare kodu", Modifier.size(200.dp))
-                    Spacer(Modifier.height(12.dp))
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "EŞLEŞME ANAHTARI",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        key,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 30.sp,
+                        letterSpacing = 4.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    qr?.let {
+                        // Kare kod her temada okunabilsin diye beyaz zemin.
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color.White) {
+                            Image(
+                                it.asImageBitmap(), "Eşleşme kare kodu",
+                                Modifier.size(210.dp).padding(8.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    Text(
+                        "İkinci telefonda kare kodu okut ya da anahtarı elle yaz.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Text("İkinci telefonda kare kodu okut ya da anahtarı elle yaz.")
-                Text(
-                    "Anahtar ağdan geçmez.",
-                    style = MaterialTheme.typography.bodySmall
-                )
             }
-        }
 
-        Spacer(Modifier.height(12.dp))
-        Button({
-            // Yeni anahtar eski istemcileri dışarıda bırakır, yeniden eşleşmek gerekir.
-            key = Auth.newKey().also { Prefs.setKey(ctx, it) }
-        }) { Text("Yeni anahtar üret") }
+            OutlinedButton(
+                { key = Auth.newKey().also { Prefs.setKey(ctx, it) } },
+                Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Yeni anahtar üret")
+            }
+            Text(
+                "Yeni anahtar bağlı istemcileri dışarıda bırakır, yeniden eşleşmek gerekir.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
+// ------------------------------------------------------------- eşleşme
+
 @Composable
-fun KeyEntry(ctx: Context, done: (String) -> Unit) {
+fun PairScreen(ctx: Context, done: (String) -> Unit) {
     var k by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     var bad by remember { mutableStateOf(false) }
@@ -236,9 +385,7 @@ fun KeyEntry(ctx: Context, done: (String) -> Unit) {
             onResult = { text ->
                 val info = Pairing.decode(text)
                 scanning = false
-                if (info == null) {
-                    bad = true
-                } else {
+                if (info == null) bad = true else {
                     // QR sunucunun adresini de taşıyor; ağ geçidi tahminine gerek kalmıyor.
                     if (info.host.isNotBlank()) Prefs.setHost(ctx, info.host)
                     Prefs.setPort(ctx, info.port)
@@ -250,41 +397,51 @@ fun KeyEntry(ctx: Context, done: (String) -> Unit) {
         return
     }
 
-    Column(
-        Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Spacer(Modifier.height(48.dp))
-        Text("Eşleşme", style = MaterialTheme.typography.headlineSmall)
-        Text("Eski telefondaki kare kodu okut ya da 8 karakterlik anahtarı yaz.")
+    Scaffold(topBar = { Bar("Eşleşme") }) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                "SIM'li telefondaki kare kodu okut ya da 8 karakterlik anahtarı yaz.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button({ bad = false; scanning = true }, Modifier.fillMaxWidth()) {
+                Text("QR okut")
+            }
+            if (bad) Text(
+                "Bu kare kod Relay eşleşme kodu değil.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium
+            )
 
-        Button({ bad = false; scanning = true }, Modifier.fillMaxWidth()) {
-            Text("QR okut")
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+            OutlinedTextField(
+                k, { k = it.uppercase() }, Modifier.fillMaxWidth(),
+                label = { Text("Anahtar") }, singleLine = true
+            )
+            FilledTonalButton(
+                { if (k.isNotBlank()) done(k) },
+                Modifier.fillMaxWidth(),
+                enabled = Auth.normalize(k).length >= 8
+            ) { Text("Bağlan") }
         }
-        if (bad) Text("Bu kare kod Relay eşleşme kodu değil.")
-
-        OutlinedTextField(
-            k, { k = it.uppercase() }, Modifier.fillMaxWidth(),
-            label = { Text("Anahtar") }, singleLine = true
-        )
-        Button(
-            { if (k.isNotBlank()) done(k) },
-            Modifier.fillMaxWidth(),
-            enabled = Auth.normalize(k).length >= 8
-        ) { Text("Bağlan") }
     }
 }
 
+// ------------------------------------------------------------- istemci ekranı
 
 /**
  * İstemci arayüzü. İki kademe: konuşma listesi ve tek konuşma.
  *
- * [Chats] gözlemlenebilir bir yapı değil; servisten olay geldikçe [tick]
- * artıyor ve türetilen listeler yeniden hesaplanıyor. Olaylar soket
- * thread'inden geldiği için ana thread'e post ediliyor.
+ * [Chats] gözlemlenebilir bir yapı değil; servisten olay geldikçe [tick] artıyor
+ * ve türetilen listeler yeniden hesaplanıyor. Olaylar soket thread'inden geldiği
+ * için ana thread'e post ediliyor.
  */
 @Composable
-fun ClientUi() {
+fun ClientScreen(onRoleReset: () -> Unit) {
     val ctx = LocalContext.current
     val main = remember { Handler(Looper.getMainLooper()) }
     var tick by remember { mutableIntStateOf(0) }
@@ -307,44 +464,46 @@ fun ClientUi() {
     }
 
     if (settings) {
-        SettingsUi(ctx) { settings = false }
+        SettingsScreen(ctx, "client", { settings = false }, onRoleReset)
         return
     }
 
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Spacer(Modifier.height(32.dp))
+    val current = open
+    val chat = remember(tick, current) {
+        current?.takeIf { it.isNotBlank() }?.let { Chats.get(it) }
+    }
 
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(if (ok) "Bağlı" else ClientService.authError ?: "Bağlantı yok")
-                // Eski telefonun pil ve sinyali; hotspot açık telefon cepte kalıyor.
-                if (ok) ClientService.statusLine().takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall)
-                }
+    Scaffold(
+        topBar = {
+            if (current == null) Bar("Relay") {
+                IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Ayarlar") }
+            } else Bar(chat?.title ?: "Yeni mesaj", onBack = { open = null })
+        },
+        floatingActionButton = {
+            if (current == null) FloatingActionButton({ open = "" }) {
+                Icon(Icons.Default.Add, "Yeni mesaj")
             }
-            TextButton({ settings = true }) { Text("Ayarlar") }
         }
-
-        call?.let { c -> CallCard(c) { call = null } }
-
-        val current = open
-        if (current == null) {
-            ChatList(
-                chats = remember(tick) { Chats.all() },
-                onOpen = { open = it },
-                onNew = { open = "" }
+    ) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 12.dp)) {
+            val status = ClientService.statusLine()
+            StatusStrip(
+                ok = ok,
+                detail = when {
+                    !ok -> ClientService.authError ?: "Bağlantı yok"
+                    status.isBlank() -> "Bağlı"
+                    else -> "Bağlı  ·  $status"
+                }
             )
-        } else {
-            ChatThread(
-                key = current,
-                chat = remember(tick, current) { Chats.get(current) },
-                onBack = { open = null },
-                onSent = { tick++ }
-            )
+            Spacer(Modifier.height(8.dp))
+
+            call?.let { c -> CallCard(c) { call = null } }
+
+            if (current == null) {
+                ChatList(remember(tick) { Chats.all() }) { open = it }
+            } else {
+                ChatThread(current, chat) { tick++ }
+            }
         }
     }
 }
@@ -352,165 +511,237 @@ fun ClientUi() {
 @Composable
 private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
     val ringing = c.optString("state") == "RINGING"
-    Card(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Column(Modifier.padding(16.dp)) {
+    ElevatedCard(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer
+        )
+    ) {
+        Column(Modifier.padding(18.dp)) {
             Text(
                 when (c.optString("state")) {
-                    "RINGING" -> "Gelen çağrı"
-                    "DIALING" -> "Aranıyor"
-                    else -> "Görüşme sürüyor"
-                }
+                    "RINGING" -> "GELEN ÇAĞRI"
+                    "DIALING" -> "ARANIYOR"
+                    else -> "GÖRÜŞME SÜRÜYOR"
+                },
+                style = MaterialTheme.typography.labelMedium
             )
+            Spacer(Modifier.height(6.dp))
             Text(
-                c.optString("name")
-                    .ifBlank { c.optString("number").ifBlank { "Bilinmeyen" } },
-                style = MaterialTheme.typography.headlineSmall
+                c.optString("name").ifBlank {
+                    c.optString("number").ifBlank { "Bilinmeyen" }
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             // Çağrı diğer telefonda açılır, ses bu cihaza gelmez.
-            Text("Ses eski telefonda kalır, konuşmak için onu al.")
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (ringing) Button({
-                    ClientService.send(msg("call_answer"))
-                }) { Text("Cevapla") }
-                Button({
+            Text(
+                "Ses SIM'li telefonda kalır, konuşmak için onu al.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (ringing) Button({ ClientService.send(msg("call_answer")) }) {
+                    Icon(Icons.Default.Call, null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Cevapla")
+                }
+                OutlinedButton({
                     ClientService.send(msg("call_hangup"))
                     dismiss()
-                }) { Text(if (ringing) "Reddet" else "Kapat") }
+                }) {
+                    Icon(Icons.Default.Close, null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text(if (ringing) "Reddet" else "Kapat")
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ColumnScope.ChatList(
-    chats: List<Chats.Chat>,
-    onOpen: (String) -> Unit,
-    onNew: () -> Unit
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("Konuşmalar", style = MaterialTheme.typography.titleMedium)
-        Button(onNew) { Text("Yeni") }
-    }
-
+private fun ColumnScope.ChatList(chats: List<Chats.Chat>, onOpen: (String) -> Unit) {
     if (chats.isEmpty()) {
-        Text("Henüz mesaj yok.")
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                "Henüz mesaj yok.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge
+            )
+        }
         return
     }
 
     LazyColumn(Modifier.weight(1f)) {
         items(chats, key = { Chats.key(it.addr) }) { chat ->
             ListItem(
-                headlineContent = { Text(chat.title) },
+                leadingContent = { Avatar(chat.title) },
+                headlineContent = {
+                    Text(chat.title, fontWeight = FontWeight.Medium, maxLines = 1)
+                },
                 supportingContent = {
                     chat.last?.let {
                         Text(
-                            (if (it.out) "-> " else "") + it.body,
+                            (if (it.out) "Sen: " else "") + it.body,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
-                trailingContent = { chat.last?.let { Text(clock(it.ts)) } },
+                trailingContent = {
+                    chat.last?.let {
+                        Text(clock(it.ts), style = MaterialTheme.typography.labelSmall)
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable { onOpen(Chats.key(chat.addr)) }
             )
-            HorizontalDivider()
         }
     }
 }
 
-/** key boş ise yeni konuşma: numara elle girilir. */
+/** key boş ise yeni konuşma: numara elle girilir ya da rehberden seçilir. */
 @Composable
-private fun ColumnScope.ChatThread(
-    key: String,
-    chat: Chats.Chat?,
-    onBack: () -> Unit,
-    onSent: () -> Unit
-) {
+private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, onSent: () -> Unit) {
     var to by remember(key) { mutableStateOf(chat?.addr ?: "") }
     var body by remember(key) { mutableStateOf("") }
-
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TextButton(onBack) { Text("< Geri") }
-        Text(chat?.title ?: "Yeni mesaj", style = MaterialTheme.typography.titleMedium)
-        TextButton({
-            if (to.isNotBlank()) ClientService.send(msg("call_dial", "number" to to))
-        }) { Text("Ara") }
-    }
+    var failed by remember(key) { mutableStateOf(false) }
 
     LazyColumn(Modifier.weight(1f), reverseLayout = true) {
-        items(chat?.lines.orEmpty().reversed()) { line ->
-            ListItem(
-                overlineContent = {
-                    Text((if (line.out) "Ben" else chat?.title.orEmpty()) + "  " + clock(line.ts))
-                },
-                headlineContent = { Text(line.body) }
-            )
-            HorizontalDivider()
-        }
+        items(chat?.lines.orEmpty().reversed()) { line -> Bubble(line) }
     }
 
-    // Mevcut konuşmada numara sabit, yeni mesajda kullanıcı giriyor.
     if (chat == null) {
         OutlinedTextField(
             to, { to = it }, Modifier.fillMaxWidth(),
             label = { Text("Numara veya rehberde ara") }, singleLine = true
         )
-
-        // Sunucudan çekilen rehber. Tam numara yazıldıysa listeyi gösterme.
         val hits = remember(to) {
             if (to.isBlank() || Directory.name(to).isNotBlank()) emptyList()
             else Directory.search(to)
         }
-        if (hits.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 160.dp)) {
+        if (hits.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 170.dp)) {
             items(hits) { e ->
                 ListItem(
+                    leadingContent = { Avatar(e.name) },
                     headlineContent = { Text(e.name) },
                     supportingContent = { Text(e.number) },
                     modifier = Modifier.clickable { to = e.number }
                 )
-                HorizontalDivider()
             }
         }
     }
-    OutlinedTextField(
-        body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Mesaj") }
+
+    if (failed) Text(
+        "Bağlantı yok, mesaj gönderilemedi.",
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall
     )
-    var failed by remember(key) { mutableStateOf(false) }
 
-    if (failed) Text("Bağlantı yok, mesaj gönderilemedi.")
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedTextField(
+            body, { body = it }, Modifier.weight(1f),
+            label = { Text("Mesaj") }, maxLines = 4
+        )
+        if (to.isNotBlank()) IconButton({
+            ClientService.send(msg("call_dial", "number" to to))
+        }) { Icon(Icons.Default.Call, "Ara") }
+        FloatingActionButton(
+            {
+                if (to.isNotBlank() && body.isNotBlank()) {
+                    // Bağlantı yokken listeye eklemek mesaj gitmiş izlenimi verirdi.
+                    if (ClientService.send(msg("send_sms", "to" to to, "body" to body))) {
+                        Chats.add(to, "", body, true, System.currentTimeMillis())
+                        body = ""
+                        failed = false
+                        onSent()
+                    } else failed = true
+                }
+            },
+            Modifier.size(48.dp)
+        ) { Icon(Icons.AutoMirrored.Filled.Send, "Gönder") }
+    }
+}
 
-    Button({
-        if (to.isNotBlank() && body.isNotBlank()) {
-            // Bağlantı yokken listeye eklemek mesaj gitmiş izlenimi verirdi.
-            if (ClientService.send(msg("send_sms", "to" to to, "body" to body))) {
-                // Sunucu sms_out ile onaylayacak ama ekranda hemen görünsün.
-                Chats.add(to, "", body, true, System.currentTimeMillis())
-                body = ""
-                failed = false
-                onSent()
-            } else {
-                failed = true
+@Composable
+private fun Bubble(line: Chats.Line) {
+    val mine = line.out
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
+    ) {
+        Surface(
+            color = if (mine) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(
+                topStart = 16.dp, topEnd = 16.dp,
+                bottomStart = if (mine) 16.dp else 4.dp,
+                bottomEnd = if (mine) 4.dp else 16.dp
+            ),
+            modifier = Modifier.widthIn(max = 300.dp)
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                Text(line.body, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    clock(line.ts),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.End)
+                )
             }
         }
-    }, Modifier.padding(top = 8.dp)) { Text("Gönder") }
+    }
+}
+
+// ------------------------------------------------------------- ayarlar
+
+@Composable
+private fun Section(title: String) {
+    Text(
+        title.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+}
+
+@Composable
+private fun Toggle(
+    title: String,
+    desc: String,
+    on: Boolean,
+    enabled: Boolean = true,
+    set: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(
+                desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(on, set, enabled = enabled)
+    }
 }
 
 /**
- * İstemci ayarları. Host, port ve anahtar değişikliği bağlantıyı etkilediği
- * için kaydedince servis yeniden başlatılır.
+ * Her iki rol de buraya girebiliyor; gösterilen ayarlar role göre değişiyor.
+ * Rol de buradan değiştirilebiliyor - eskiden yalnızca sıfırlama vardı ve
+ * sunucu ekranından ayarlara hiç girilemiyordu.
  */
 @Composable
-fun SettingsUi(ctx: Context, onBack: () -> Unit) {
+fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: () -> Unit) {
     var host by remember { mutableStateOf(Prefs.host(ctx)) }
     var port by remember { mutableStateOf(Prefs.port(ctx).toString()) }
     var days by remember { mutableStateOf(Prefs.historyDays(ctx).toString()) }
@@ -520,7 +751,6 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
     var scanning by remember { mutableStateOf(false) }
     var bad by remember { mutableStateOf(false) }
 
-    // Sunucu yeni anahtar ürettiğinde yeniden eşleşmek gerekiyor.
     if (scanning) {
         QrScanner(
             onResult = { text ->
@@ -537,96 +767,157 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
         return
     }
 
-    Column(
-        Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Spacer(Modifier.height(32.dp))
-        Text("Ayarlar", style = MaterialTheme.typography.headlineSmall)
-
-        OutlinedTextField(
-            host, { host = it }, Modifier.fillMaxWidth(),
-            label = { Text("Sunucu IP (boş = otomatik)") }, singleLine = true
-        )
-        OutlinedTextField(
-            port, { port = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
-            label = { Text("Port") }, singleLine = true
-        )
-        OutlinedTextField(
-            days, { days = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
-            label = { Text("Geçmiş (gün)") }, singleLine = true
-        )
-        OutlinedTextField(
-            key, { key = it.uppercase() }, Modifier.fillMaxWidth(),
-            label = { Text("Eşleşme anahtarı") }, singleLine = true
-        )
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Bluetooth yedeği")
-                Text(
-                    "Hotspot kapalıysa eşleşmiş cihaz üzerinden bağlan.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Switch(bt, { bt = it })
-        }
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Önce Bluetooth")
-                Text(
-                    "Radyo olarak en az tüketen yol. Menzil kısaysa kapat, " +
-                            "WiFi öne geçsin.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Switch(btFirst, { btFirst = it }, enabled = bt)
-        }
-
-        Button({ bad = false; scanning = true }, Modifier.fillMaxWidth()) {
-            Text("QR ile yeniden eşleş")
-        }
-        if (bad) Text("Bu kare kod Relay eşleşme kodu değil.")
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({
-                Prefs.setHost(ctx, host.trim())
-                Prefs.setPort(ctx, port.toIntOrNull()?.coerceIn(1, 65535) ?: DEFAULT_PORT)
-                Prefs.setHistoryDays(ctx, days.toIntOrNull()?.coerceIn(1, 90) ?: 3)
-                Prefs.setKey(ctx, key)
-                Prefs.setBluetooth(ctx, bt)
-                Prefs.setBtFirst(ctx, btFirst)
-                // Yeni ayarlarla bağlanması için döngünün baştan kurulması gerekiyor.
-                ctx.stopService(Intent(ctx, ClientService::class.java))
-                ctx.startForegroundService(Intent(ctx, ClientService::class.java))
-                onBack()
-            }) { Text("Kaydet") }
-            TextButton(onBack) { Text("Vazgeç") }
-        }
-
-        Text("Rehberden ${Directory.size()} kayıt alındı.")
-
-        Spacer(Modifier.height(24.dp))
-        Text("Rolü sıfırlamak konuşmaları ve anahtarı da siler.")
-        Button({
-            ctx.stopService(Intent(ctx, ClientService::class.java))
-            Prefs.setRole(ctx, "")
-            Prefs.setKey(ctx, "")
-            Prefs.setSeq(ctx, 0)
-            Chats.clear()
-            Directory.clear()
-            (ctx as? Activity)?.recreate()
-        }) { Text("Rolü sıfırla") }
+    fun save() {
+        Prefs.setHost(ctx, host.trim())
+        Prefs.setPort(ctx, port.toIntOrNull()?.coerceIn(1, 65535) ?: DEFAULT_PORT)
+        Prefs.setHistoryDays(ctx, days.toIntOrNull()?.coerceIn(1, 90) ?: 3)
+        Prefs.setKey(ctx, key)
+        Prefs.setBluetooth(ctx, bt)
+        Prefs.setBtFirst(ctx, btFirst)
+        restart(ctx, role)
     }
+
+    Scaffold(topBar = { Bar("Ayarlar", onBack = onBack) }) { pad ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(pad).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Section("Bu cihazın rolü")
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(
+                            if (role == "server") "SIM'li telefon (sunucu)"
+                            else "İkinci telefon (istemci)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Rolü değiştirmek çalışan servisi durdurur ve diğerini başlatır.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        FilledTonalButton({
+                            val other = if (role == "server") "client" else "server"
+                            stop(ctx, role)
+                            Prefs.setRole(ctx, other)
+                            // İstemciye geçerken anahtar sunucununkiyle eşleşmeli.
+                            if (other == "client") Prefs.setKey(ctx, "")
+                            Prefs.setSeq(ctx, 0)
+                            Chats.clear()
+                            Directory.clear()
+                            (ctx as? Activity)?.recreate()
+                        }, Modifier.fillMaxWidth()) {
+                            Text(if (role == "server") "İstemciye geç" else "Sunucuya geç")
+                        }
+                    }
+                }
+            }
+
+            if (role == "client") item {
+                Section("Bağlantı")
+                OutlinedTextField(
+                    host, { host = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Sunucu IP (boş = otomatik)") }, singleLine = true
+                )
+            }
+
+            item {
+                OutlinedTextField(
+                    port, { port = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
+                    label = { Text("Port") }, singleLine = true
+                )
+            }
+
+            if (role == "client") {
+                item {
+                    OutlinedTextField(
+                        days, { days = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
+                        label = { Text("Geçmiş (gün)") }, singleLine = true
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        key, { key = it.uppercase() }, Modifier.fillMaxWidth(),
+                        label = { Text("Eşleşme anahtarı") }, singleLine = true
+                    )
+                }
+                item {
+                    OutlinedButton({ bad = false; scanning = true }, Modifier.fillMaxWidth()) {
+                        Text("QR ile yeniden eşleş")
+                    }
+                    if (bad) Text(
+                        "Bu kare kod Relay eşleşme kodu değil.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                item {
+                    Text(
+                        "Rehberden ${Directory.size()} kayıt alındı.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            item {
+                Section("Taşıyıcı")
+                Toggle(
+                    "Bluetooth yedeği",
+                    "WiFi yoksa eşleşmiş cihaz üzerinden bağlan.",
+                    bt
+                ) { bt = it }
+            }
+            item {
+                Toggle(
+                    "Önce Bluetooth",
+                    "Radyo olarak en az tüketen yol. Menzil kısaysa kapat, WiFi öne geçsin.",
+                    btFirst,
+                    enabled = bt
+                ) { btFirst = it }
+            }
+
+            item {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button({ save(); onBack() }, Modifier.weight(1f)) { Text("Kaydet") }
+                    TextButton(onBack) { Text("Vazgeç") }
+                }
+            }
+
+            item {
+                Section("Sıfırlama")
+                Text(
+                    "Rolü sıfırlamak konuşmaları ve anahtarı da siler.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton({
+                    stop(ctx, role)
+                    Prefs.setRole(ctx, "")
+                    Prefs.setKey(ctx, "")
+                    Prefs.setSeq(ctx, 0)
+                    Chats.clear()
+                    Directory.clear()
+                    onRoleReset()
+                }, Modifier.fillMaxWidth().padding(bottom = 24.dp)) { Text("Rolü sıfırla") }
+            }
+        }
+    }
+}
+
+private fun stop(ctx: Context, role: String) {
+    ctx.stopService(
+        Intent(ctx, if (role == "server") ServerService::class.java else ClientService::class.java)
+    )
+}
+
+private fun restart(ctx: Context, role: String) {
+    val cls = if (role == "server") ServerService::class.java else ClientService::class.java
+    ctx.stopService(Intent(ctx, cls))
+    ctx.startForegroundService(Intent(ctx, cls))
 }
 
 private val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault())

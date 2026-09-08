@@ -72,6 +72,11 @@ class ClientService : Service() {
     private var btFails = 0
     private var btSkipUntil = 0L
 
+    // Çift gelen PHONE_STATE yayınlarını elemek için son çağrı durumu.
+    private var lastCallState = ""
+    private var lastCallWho = ""
+    private var lastCallAt = 0L
+
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
 
@@ -318,11 +323,14 @@ class ClientService : Service() {
             }
 
             "sms_in" -> {
+                val ts = o.optLong("ts")
                 val chat = Chats.add(
                     o.optString("from"), o.optString("name"),
-                    o.optString("body"), false, o.optLong("ts")
+                    o.optString("body"), false, ts
                 )
-                Notif.chat(this, chat)
+                // İlk eşleşmede resume kuyruğu baştan oynatıyor; günler önceki
+                // mesajlar için bildirim yağmuru olmasın diye eskiler sessiz.
+                if (System.currentTimeMillis() - ts < 10 * 60_000L) Notif.chat(this, chat)
             }
 
             // Kendi gönderdiğimizin sunucudan dönen kopyası. Bildirim açmayız.
@@ -359,13 +367,23 @@ class ClientService : Service() {
             }
             "call" -> {
                 val state = o.optString("state")
-                if (state == "IDLE") Notif.clearCall(this)
-                else Notif.call(
-                    this,
-                    o.optString("name")
-                        .ifBlank { o.optString("number").ifBlank { "Bilinmeyen" } },
-                    state
-                )
+                val who = o.optString("name")
+                    .ifBlank { o.optString("number").ifBlank { "" } }
+
+                // Android PHONE_STATE'i aynı durum için iki kez yayınlıyor ve
+                // biri numarasız geliyor. Numarasız kopyayı, hemen öncesinde
+                // numaralısını gördüysek yok sayıyoruz.
+                val dup = state == lastCallState &&
+                        (who.isBlank() || who == lastCallWho) &&
+                        System.currentTimeMillis() - lastCallAt < 3000
+                lastCallState = state
+                lastCallAt = System.currentTimeMillis()
+                if (who.isNotBlank()) lastCallWho = who
+
+                if (!dup) {
+                    if (state == "IDLE") Notif.clearCall(this)
+                    else Notif.call(this, who.ifBlank { lastCallWho.ifBlank { "Bilinmeyen" } }, state)
+                }
             }
         }
         onEvent?.invoke(o)
