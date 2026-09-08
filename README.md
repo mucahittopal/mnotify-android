@@ -58,7 +58,8 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Paylaşılan anahtarla kimlik doğrulama | ✅ |
 | İstemci bağlı değilken mesajları biriktirme | ✅ |
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
-| Uzaktan çağrı cevaplama | ⏳ [yol haritası](#yol-haritası) |
+| Uzaktan çağrı cevaplama ve kapatma | ✅ |
+| Uzaktan arama başlatma | ✅ |
 
 Tipik kullanım: eski telefon cebinde, hotspot açık. Yeni telefon o hotspot'a bağlı.
 Mesaj gelince yeni telefonda bildirim düşüyor, oradan cevap yazıyorsun. Çağrı gelince
@@ -194,7 +195,7 @@ Anahtar sunucu ilk açıldığında üretilir (8 karakter, karıştırılmayan a
 {"t":"ping"}
 ```
 
-`state` değerleri: `RINGING`, `OFFHOOK`, `IDLE`.
+`state` değerleri: `RINGING`, `OFFHOOK`, `DIALING`, `IDLE`.
 
 Kalıcı olayların (`sms_in`, `sms_out`, `call`) artan bir `seq` alanı vardır.
 `backlog` ve `ping` anlıktır, `seq` taşımaz.
@@ -202,9 +203,12 @@ Kalıcı olayların (`sms_in`, `sms_out`, `call`) artan bir `seq` alanı vardır
 **Client → Server**
 
 ```json
-{"t":"send_sms", "to":"+90...", "body":"..."}
-{"t":"resume",   "since":142}
-{"t":"sync",     "since":1735689600000}
+{"t":"send_sms",    "to":"+90...", "body":"..."}
+{"t":"call_answer"}
+{"t":"call_hangup"}
+{"t":"call_dial",   "number":"+90..."}
+{"t":"resume",      "since":142}
+{"t":"sync",        "since":1735689600000}
 ```
 
 `resume` bağlı olunmayan sürede biriken olayları kaldığı yerden ister,
@@ -300,6 +304,8 @@ adb shell pm clear com.mtlive.relay
 | `READ_PHONE_STATE` | Server | Çağrı durumu değişimini dinlemek |
 | `READ_CALL_LOG` | Server | **Android 9+ bu izin olmadan arayan numarayı boş döndürür** |
 | `READ_CONTACTS` | Server | Numaradan isim çözmek |
+| `ANSWER_PHONE_CALLS` | Server | Uzaktan çağrı cevaplama ve kapatma |
+| `CALL_PHONE` | Server | Uzaktan arama başlatma (`placeCall`) |
 | `INTERNET` | İkisi | TCP soket |
 | `ACCESS_NETWORK_STATE` | Client | Ağ geçidi IP'sini bulmak |
 | `WAKE_LOCK` | İkisi | Uykuda soketi ayakta tutmak |
@@ -315,6 +321,12 @@ adb shell pm clear com.mtlive.relay
   yalnızca relay arayüzünde görünür, eski telefonun kendi mesaj uygulamasında
   görünmez.
 - **MMS desteklenmiyor.** Sadece metin SMS.
+- **Çağrı kontrolü üretici katmanına takılabilir.** `acceptRingingCall()` ve
+  `endCall()` API 29'da deprecate edildi; yerlerine gelen `InCallService` yolu
+  varsayılan telefon uygulaması olmayı gerektiriyor. `ANSWER_PHONE_CALLS` ile
+  çalışan mevcut yol stok Android'de sorunsuz, ancak Xiaomi/Huawei/Oppo
+  katmanları izni verse bile işlemi engelleyebiliyor. Hata istemciye `error`
+  olarak döner.
 - **Şifreleme yok.** Kimlik doğrulama var ama trafiğin kendisi düz JSON.
   Ağı dinleyebilen biri mesajları okuyabilir. Hotspot WPA2 ile korunduğu
   varsayılıyor; paylaşılan bir ağda kullanma.
@@ -333,8 +345,8 @@ adb shell pm clear com.mtlive.relay
 **Kısa vadeli**
 
 - [x] Paylaşılan anahtarla el sıkışma (kimlik doğrulama)
-- [ ] Uzaktan çağrı cevaplama ve kapatma (`ANSWER_PHONE_CALLS` + `TelecomManager`)
-- [ ] Uzaktan arama başlatma (`placeCall`)
+- [x] Uzaktan çağrı cevaplama ve kapatma (`ANSWER_PHONE_CALLS` + `TelecomManager`)
+- [x] Uzaktan arama başlatma (`placeCall`)
 - [ ] Konuşma bazlı gruplanmış mesaj listesi
 - [ ] Bildirimden hızlı cevap (`RemoteInput`)
 - [ ] Pil seviyesi ve sinyal gücü senkronizasyonu

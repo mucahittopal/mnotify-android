@@ -1,11 +1,14 @@
 package com.mtlive.relay
 
+import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Intent
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Telephony
+import android.telecom.TelecomManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -132,6 +135,10 @@ class ServerService : Service() {
             when (o.optString("t")) {
                 "send_sms" -> sendSms(o.getString("to"), o.getString("body"))
 
+                "call_answer" -> answer()
+                "call_hangup" -> hangup()
+                "call_dial" -> dial(o.getString("number"))
+
                 // Istemci bagli degilken biriken olaylari kaldigi yerden ister.
                 "resume" -> Journal.since(o.optLong("since", 0))
                     .forEach { peer.write(it.toString()) }
@@ -150,6 +157,36 @@ class ServerService : Service() {
         this, 1, "Relay server",
         "Port ${Prefs.port(this)} - ${Bus.authedCount()} istemci"
     )
+
+    private fun telecom() = getSystemService(TelecomManager::class.java)
+
+    /**
+     * Cagri kontrolu ANSWER_PHONE_CALLS iznine dayaniyor. Uretici katmanlari
+     * (Xiaomi, Huawei) bu izni verse bile islemi engelleyebiliyor; hata istemciye
+     * dondurulur ki kullanici sessizce beklemesin.
+     */
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    private fun answer() {
+        // acceptRingingCall() da API 29'da deprecate; hangup() ile ayni gerekce.
+        telecom().acceptRingingCall()
+    }
+
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    private fun hangup() {
+        // endCall() API 29'da deprecate edildi ama yerine gelen InCallService
+        // varsayilan telefon uygulamasi olmayi gerektiriyor. Bu proje icin
+        // ANSWER_PHONE_CALLS ile calisan bu yol yeterli.
+        telecom().endCall()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun dial(number: String) {
+        telecom().placeCall(Uri.fromParts("tel", number, null), null)
+        Bus.push(this, msg("call", "number" to number, "name" to Contacts.name(this, number),
+            "state" to "DIALING"))
+    }
 
     private fun sendSms(to: String, body: String) {
         val sm = Sms.manager(this)

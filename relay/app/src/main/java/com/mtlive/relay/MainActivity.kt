@@ -6,9 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,23 +37,16 @@ import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
 
+    private lateinit var perms: ActivityResultLauncher<Array<String>>
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
 
-        val perms = mutableListOf(
-            Manifest.permission.RECEIVE_SMS,
-            Manifest.permission.READ_SMS,
-            Manifest.permission.SEND_SMS,
-            Manifest.permission.READ_PHONE_STATE,
-            Manifest.permission.READ_CALL_LOG,
-            Manifest.permission.READ_CONTACTS
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        registerForActivityResult(
+        perms = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
-        ) {}.launch(perms.toTypedArray())
+        ) {}
+        // Rol biliniyorsa hemen iste, bilinmiyorsa secimden sonra.
+        Prefs.role(this).takeIf { it.isNotBlank() }?.let { ask(it) }
 
         setContent {
             MaterialTheme {
@@ -62,6 +57,7 @@ class MainActivity : ComponentActivity() {
                     role.isBlank() -> RolePicker { r ->
                         Prefs.setRole(this, r)
                         role = r
+                        ask(r)
                         // Istemci once anahtari girmeli, servisi ondan sonra baslatiyoruz.
                         if (r == "server") startForegroundService(
                             Intent(this, ServerService::class.java)
@@ -80,6 +76,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Istemcinin SMS ve cagri izinlerine ihtiyaci yok - isi sunucu yapiyor.
+     * Her cihazdan yalnizca rolunun gerektirdigi izinler istenir.
+     */
+    private fun ask(role: String) {
+        val list = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            list += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (role == "server") list += listOf(
+            Manifest.permission.RECEIVE_SMS,
+            Manifest.permission.READ_SMS,
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.ANSWER_PHONE_CALLS,
+            Manifest.permission.CALL_PHONE
+        )
+        perms.launch(list.toTypedArray())
     }
 }
 
@@ -164,7 +182,7 @@ fun ClientUi() {
         ClientService.onEvent = { o ->
             when (o.optString("t")) {
                 "_state" -> ok = o.optBoolean("ok")
-                "call" -> call = if (o.optString("state") == "RINGING") o else null
+                "call" -> call = if (o.optString("state") == "IDLE") null else o
                 "backlog" -> {
                     val a = o.optJSONArray("items")
                     if (a != null) {
@@ -191,15 +209,34 @@ fun ClientUi() {
         Text(if (ok) "Bagli" else ClientService.authError ?: "Baglanti yok")
 
         call?.let { c ->
+            val ringing = c.optString("state") == "RINGING"
             Card(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Gelen cagri")
+                    Text(
+                        when (c.optString("state")) {
+                            "RINGING" -> "Gelen cagri"
+                            "DIALING" -> "Araniyor"
+                            else -> "Gorusme suruyor"
+                        }
+                    )
                     Text(
                         c.optString("name")
                             .ifBlank { c.optString("number").ifBlank { "Bilinmeyen" } },
                         style = MaterialTheme.typography.headlineSmall
                     )
-                    Text("Diger telefondan cevapla")
+                    Spacer(Modifier.height(8.dp))
+                    // Cagri diger telefonda acilir; ses bu cihaza gelmez.
+                    Text("Ses eski telefonda kalir, konusmak icin onu al.")
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (ringing) Button({
+                            ClientService.send(msg("call_answer"))
+                        }) { Text("Cevapla") }
+                        Button({
+                            ClientService.send(msg("call_hangup"))
+                            call = null
+                        }) { Text(if (ringing) "Reddet" else "Kapat") }
+                    }
                 }
             }
         }
@@ -228,11 +265,20 @@ fun ClientUi() {
             body, { body = it }, Modifier.fillMaxWidth(),
             label = { Text("Mesaj") }
         )
-        Button({
-            if (to.isNotBlank() && body.isNotBlank()) {
-                ClientService.send(msg("send_sms", "to" to to, "body" to body))
-                body = ""
-            }
-        }, Modifier.padding(top = 8.dp)) { Text("Gonder") }
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button({
+                if (to.isNotBlank() && body.isNotBlank()) {
+                    ClientService.send(msg("send_sms", "to" to to, "body" to body))
+                    body = ""
+                }
+            }) { Text("Gonder") }
+            // Arama eski telefonda baslar, ses orada kalir.
+            Button({
+                if (to.isNotBlank()) ClientService.send(msg("call_dial", "number" to to))
+            }) { Text("Ara") }
+        }
     }
 }

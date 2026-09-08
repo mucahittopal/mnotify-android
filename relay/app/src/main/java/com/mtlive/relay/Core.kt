@@ -302,19 +302,45 @@ object Notif {
                 .build()
         )
 
-    fun call(c: Context, who: String) =
-        c.getSystemService(NotificationManager::class.java).notify(
-            ID_CALL,
-            NotificationCompat.Builder(c, CALL_CH)
-                .setContentTitle("Gelen cagri")
-                .setContentText(who)
-                .setSmallIcon(R.drawable.ic_stat_call)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setOngoing(true)
-                .setContentIntent(pi(c))
-                .build()
+    /** Bildirim butonu -> CallActionReceiver -> sunucuya komut. */
+    private fun act(c: Context, action: String) = PendingIntent.getBroadcast(
+        c, action.hashCode(),
+        Intent(c, CallActionReceiver::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    /**
+     * Cagri bildirimi. Caliyorken cevapla/reddet, gorusme sirasinda kapat.
+     * Bu telefonda ses yok; islem diger telefonda gerceklesir.
+     */
+    fun call(c: Context, who: String, state: String) {
+        val ringing = state == "RINGING"
+        val b = NotificationCompat.Builder(c, CALL_CH)
+            .setContentTitle(
+                when (state) {
+                    "RINGING" -> "Gelen cagri"
+                    "DIALING" -> "Aranıyor"
+                    else -> "Gorusme suruyor"
+                }
+            )
+            .setContentText(who)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setOngoing(true)
+            .setContentIntent(pi(c))
+
+        if (ringing) b.addAction(
+            R.drawable.ic_stat_call, "Cevapla", act(c, CallActionReceiver.ANSWER)
         )
+        b.addAction(
+            R.drawable.ic_stat_call,
+            if (ringing) "Reddet" else "Kapat",
+            act(c, CallActionReceiver.HANGUP)
+        )
+
+        c.getSystemService(NotificationManager::class.java).notify(ID_CALL, b.build())
+    }
 
     fun clearCall(c: Context) =
         c.getSystemService(NotificationManager::class.java).cancel(ID_CALL)

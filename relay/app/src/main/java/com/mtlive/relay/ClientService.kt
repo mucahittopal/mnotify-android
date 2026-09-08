@@ -170,14 +170,15 @@ class ClientService : Service() {
             }
 
             "sms_out", "backlog", "error" -> log.add(o)
-            "call" -> when (o.optString("state")) {
-                "RINGING" -> Notif.call(
+            "call" -> {
+                val state = o.optString("state")
+                if (state == "IDLE") Notif.clearCall(this)
+                else Notif.call(
                     this,
                     o.optString("name")
-                        .ifBlank { o.optString("number").ifBlank { "Bilinmeyen" } }
+                        .ifBlank { o.optString("number").ifBlank { "Bilinmeyen" } },
+                    state
                 )
-
-                else -> Notif.clearCall(this)
             }
         }
         onEvent?.invoke(o)

@@ -45,6 +45,27 @@ class CallReceiver : BroadcastReceiver() {
     }
 }
 
+/**
+ * Istemcideki cagri bildiriminin butonlari. Komutu sunucuya iletir;
+ * isi yapan taraf SIM'in takili oldugu telefondur.
+ */
+class CallActionReceiver : BroadcastReceiver() {
+    companion object {
+        const val ANSWER = "com.mtlive.relay.ANSWER"
+        const val HANGUP = "com.mtlive.relay.HANGUP"
+    }
+
+    override fun onReceive(c: Context, i: Intent) {
+        when (i.action) {
+            ANSWER -> ClientService.send(msg("call_answer"))
+            HANGUP -> {
+                ClientService.send(msg("call_hangup"))
+                Notif.clearCall(c)
+            }
+        }
+    }
+}
+
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         when (Prefs.role(c)) {
