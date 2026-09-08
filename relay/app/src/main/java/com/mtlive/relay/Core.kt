@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.telephony.SmsManager
-import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
@@ -18,6 +17,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.PrintWriter
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.Collections
 import java.util.UUID
 import javax.crypto.Mac
@@ -102,13 +102,16 @@ object Auth {
     /** Bosluk ve harf buyuklugu farkini yut. Iki tarafta da ayni sekilde uygulanir. */
     fun normalize(k: String): String = k.trim().replace(" ", "").uppercase()
 
-    fun nonce(): String =
-        Base64.encodeToString(ByteArray(18).also { rnd.nextBytes(it) }, Base64.NO_WRAP)
+    // java.util.Base64 API 26'dan beri var (minSdk 29). android.util.Base64
+    // yerine bunu kullanmak Auth'u saf JVM kodu yapiyor, yani test edilebilir.
+    private val b64: Base64.Encoder = Base64.getEncoder()
+
+    fun nonce(): String = b64.encodeToString(ByteArray(18).also { rnd.nextBytes(it) })
 
     fun mac(key: String, nonce: String): String {
         val m = Mac.getInstance("HmacSHA256")
         m.init(SecretKeySpec(normalize(key).toByteArray(Charsets.UTF_8), "HmacSHA256"))
-        return Base64.encodeToString(m.doFinal(nonce.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        return b64.encodeToString(m.doFinal(nonce.toByteArray(Charsets.UTF_8)))
     }
 
     /** Zamanlama sizintisi olmasin diye erken cikmayan karsilastirma. */

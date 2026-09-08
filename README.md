@@ -292,6 +292,23 @@ Windows'ta:
 sdk.dir=C\:/Users/KULLANICI/AppData/Local/Android/Sdk
 ```
 
+### Test
+
+Birim testleri `Auth`, `Chats` ve `Directory` sınıflarını kapsıyor — üçü de saf
+Kotlin, Android bağımlılığı yok.
+
+```bash
+./gradlew test
+```
+
+22 test: anahtar normalizasyonu ve HMAC imzalama, numara eşleştirme
+(`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
+tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama.
+
+> Windows'ta `PATH` içinde tırnak veya bozuk girdi varsa Gradle test worker'ı
+> "Could not find or load main class" ile düşer. Derleme etkilenmez, yalnızca
+> test görevi. `PATH`'i düzeltmek çözer.
+
 ### Yükleme
 
 Aynı APK iki telefona da kurulur.
@@ -402,11 +419,28 @@ adb shell pm clear com.mtlive.relay
 - [x] Sunucu tarafında mesaj kuyruğu (istemci bağlı değilken biriktirme)
 - [x] Ayarlar ekranı (port, host, geçmiş süresi)
 
-**Uzun vadeli ve araştırma**
+Kısa ve orta vadenin tamamı bitti.
 
-- [ ] SIP katmanı — çağrıyı yönlendirme ile internetten getirip ses problemini
-      tamamen aşmak. Mevcut mimariyi bozmadan üstüne eklenebilir.
-- [ ] Root'lu cihazlarda HFP-HF rolü ile gerçek araç kiti davranışı
+**Uzun vadeli — uygulama kodu ile çözülemeyenler**
+
+Bu iki madde "yazılmayı bekleyen özellik" değil; ikisi de bu uygulamanın
+dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmadılar.
+
+- [ ] **SIP katmanı.** Android'in kendi SIP yığını (`android.net.sip`) API 31'de
+      deprecate edildi ve Android 12'den itibaren cihazlarda bulunmuyor;
+      `SipManager.isApiSupported()` çoğu telefonda `false` dönüyor. Gerçekten
+      yapmak için üçüncü parti bir yığın (linphone-sdk veya PJSIP) gerekiyor,
+      buna ek olarak bir SIP hesabı ve SIM hattında koşulsuz çağrı yönlendirme.
+      Yani bir kod değişikliği değil, dışarıdan bir servise bağımlı ayrı bir
+      proje. Mimari buna kapalı değil — `Link` soyutlaması yeni bir taşıyıcıyı
+      kabul eder — ama hesap olmadan yazılan kod test edilemez.
+
+- [ ] **Root'lu cihazlarda HFP-HF rolü.** Bu profil AOSP'de var ama normal
+      telefon build'lerinde kapalı; açmak için root, sysprop değişikliği ve
+      `priv-app` whitelist gerekiyor. Hepsi cihaz yapılandırması, uygulama
+      kodu değil. Üstelik açılması gereken cihaz SIM'siz olan, yani genelde
+      bootloader'ı kilitli asıl telefon. Uygulama en fazla profilin var olup
+      olmadığını raporlayabilir, ki bu bir özellik değil teşhis olur.
 
 ## Proje yapısı
 
@@ -427,10 +461,11 @@ adb shell pm clear com.mtlive.relay
     │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
     │       │   └── MainActivity.kt  Compose arayüz, rol seçimi
-    │       └── res/
-    │           ├── drawable/        vektör ikonlar (launcher + bildirim)
-    │           ├── mipmap-anydpi-v26/
-    │           └── values/
+    │       ├── res/
+    │       │   ├── drawable/        vektör ikonlar (launcher + bildirim)
+    │       │   ├── mipmap-anydpi-v26/
+    │       │   └── values/
+    │       └── (src/test/)          AuthTest, ChatsTest — saf JVM
     ├── gradle/wrapper/              wrapper 8.12 (JAR dahil)
     ├── gradlew  gradlew.bat
     ├── build.gradle.kts
