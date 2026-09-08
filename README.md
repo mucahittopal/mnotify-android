@@ -60,6 +60,7 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Bildirimden hızlı cevap yazma | ✅ |
 | Konuşma bazlı gruplanmış mesaj listesi | ✅ |
 | Sunucu telefonun pil ve sinyal durumu | ✅ |
+| Rehber senkronizasyonu ve kişi seçici | ✅ |
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
 | Uzaktan çağrı cevaplama ve kapatma | ✅ |
 | Uzaktan arama başlatma | ✅ |
@@ -202,6 +203,7 @@ Anahtar sunucu ilk açıldığında üretilir (8 karakter, karıştırılmayan a
 {"t":"backlog", "items":[{"addr":"...","name":"...","body":"...","ts":0,"out":false}]}
 {"t":"error",   "detail":"..."}
 {"t":"status",  "batt":72, "charging":true, "signal":3}
+{"t":"contacts","items":[{"n":"Ahmet Yılmaz","p":"+90..."}]}
 ```
 
 `state` değerleri: `RINGING`, `OFFHOOK`, `DIALING`, `IDLE`.
@@ -223,10 +225,17 @@ izin yoksa veya SIM takılı değilse `-1` gelir ve istemci alanı gizler.
 {"t":"call_dial",   "number":"+90..."}
 {"t":"resume",      "since":142}
 {"t":"sync",        "since":1735689600000}
+{"t":"contacts_sync"}
 ```
 
 `resume` bağlı olunmayan sürede biriken olayları kaldığı yerden ister,
 `sync` ise sunucunun SMS veritabanından geçmişi çeker. İkisi farklı kaynak.
+`contacts_sync` rehberi çeker (en fazla 2000 kayıt, tek mesajda).
+
+İstemci bağlandığında üçünü de sırayla gönderir. Rehber istemcide bellekte
+tutulur, her bağlantıda tazelenir; kalıcı kayıt SIM'li telefonun kendi
+rehberidir. Giden mesajlarda sunucu isim göndermediği için isim bu kopyadan
+çözülür.
 
 Protokol kasıtlı olarak düz metin ve şemasız. Yeni bir mesaj tipi eklemek için
 `ServerService.cmd()` veya `ClientService.dispatch()` içindeki `when` bloğuna
@@ -372,7 +381,7 @@ adb shell pm clear com.mtlive.relay
 
 - [ ] Bluetooth RFCOMM'a fallback (hotspot kapalıyken)
 - [x] Çoklu istemci desteği (tablet ve telefon aynı anda)
-- [ ] Rehber senkronizasyonu
+- [x] Rehber senkronizasyonu
 - [x] Sunucu tarafında mesaj kuyruğu (istemci bağlı değilken biriktirme)
 - [x] Ayarlar ekranı (port, host, geçmiş süresi)
 
@@ -395,7 +404,7 @@ adb shell pm clear com.mtlive.relay
     │       ├── AndroidManifest.xml
     │       ├── java/com/mtlive/relay/
     │       │   ├── Core.kt          Prefs, Auth, Journal, Bus, Notif
-    │       │   ├── Chats.kt         istemcide konuşma bazlı mesaj deposu
+    │       │   ├── Chats.kt         istemcide konuşma deposu + rehber kopyası
     │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver
     │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
@@ -420,7 +429,8 @@ adb shell pm clear com.mtlive.relay
 | Kuyruk davranışı | `Core.kt` → `Journal` |
 | Yeni telefon olayı yakalamak | `Receivers.kt` + manifest `<receiver>` |
 | Bildirim görünümü | `Core.kt` → `Notif` |
-| Konuşma gruplama / tekrar eleme | `Chats.kt` |
+| Konuşma gruplama / tekrar eleme | `Chats.kt` → `Chats` |
+| Rehber kopyası ve kişi arama | `Chats.kt` → `Directory` |
 | Arayüz | `MainActivity.kt` → `ClientUi()` |
 | Ayarlar | `MainActivity.kt` → `SettingsUi()` |
 | Bağlantı davranışı | `ClientService.loop()` |

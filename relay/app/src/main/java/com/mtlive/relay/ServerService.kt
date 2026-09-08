@@ -7,6 +7,7 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.ContactsContract
 import android.os.BatteryManager
 import android.provider.Telephony
 import android.telecom.TelecomManager
@@ -153,6 +154,11 @@ class ServerService : Service() {
                 "sync" -> peer.write(
                     msg("backlog", "items" to backlog(o.optLong("since", 0))).toString()
                 )
+
+                // Rehberin tamami. Gunluge yazilmaz, her baglantida tazeleniyor.
+                "contacts_sync" -> peer.write(
+                    msg("contacts", "items" to contacts()).toString()
+                )
             }
         } catch (e: Exception) {
             peer.write(msg("error", "detail" to (e.message ?: "hata")).toString())
@@ -224,6 +230,34 @@ class ServerService : Service() {
         if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, null, null)
         else sm.sendTextMessage(to, null, body, null, null)
         Bus.push(this, msg("sms_out", "to" to to, "body" to body))
+    }
+
+    /**
+     * Rehberdeki isim/numara ciftleri. Ayni kisinin her numarasi ayri kayit.
+     * Tek mesajda gittigi icin 2000 ile sinirli - tipik rehber bunun altinda.
+     */
+    private fun contacts(): JSONArray {
+        val arr = JSONArray()
+        try {
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null, null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC LIMIT 2000"
+            )?.use {
+                while (it.moveToNext()) {
+                    val n = it.getString(0) ?: continue
+                    val p = it.getString(1) ?: continue
+                    if (n.isBlank() || p.isBlank()) continue
+                    arr.put(JSONObject().put("n", n).put("p", p))
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return arr
     }
 
     private fun backlog(since: Long): JSONArray {

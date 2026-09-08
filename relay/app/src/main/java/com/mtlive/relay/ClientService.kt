@@ -127,6 +127,7 @@ class ClientService : Service() {
                                     Prefs.historyDays(this) * 86400000L
                         )
                     )
+                    send(msg("contacts_sync"))
 
                     while (running) {
                         val l = br.readLine() ?: break
@@ -224,6 +225,18 @@ class ClientService : Service() {
                         e.optString("body"), e.optBoolean("out"), e.optLong("ts")
                     )
                 }
+            }
+
+            // Rehber kopyasi. Bellekte durur, her baglantida tazelenir.
+            "contacts" -> o.optJSONArray("items")?.let { a ->
+                val list = ArrayList<Directory.Entry>(a.length())
+                for (i in 0 until a.length()) {
+                    val e = a.optJSONObject(i) ?: continue
+                    list += Directory.Entry(e.optString("n"), e.optString("p"))
+                }
+                Directory.replace(list)
+                // Rehber gecmisten sonra geliyor; adsiz kalmis konusmalari doldur.
+                Chats.refreshNames()
             }
 
             "error" -> {

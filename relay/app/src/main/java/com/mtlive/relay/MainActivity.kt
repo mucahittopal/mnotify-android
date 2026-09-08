@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -386,10 +387,28 @@ private fun ColumnScope.ChatThread(
     }
 
     // Mevcut konusmada numara sabit, yeni mesajda kullanici giriyor.
-    if (chat == null) OutlinedTextField(
-        to, { to = it }, Modifier.fillMaxWidth(),
-        label = { Text("Numara") }, singleLine = true
-    )
+    if (chat == null) {
+        OutlinedTextField(
+            to, { to = it }, Modifier.fillMaxWidth(),
+            label = { Text("Numara veya rehberde ara") }, singleLine = true
+        )
+
+        // Sunucudan cekilen rehber. Tam numara yazildiysa listeyi gosterme.
+        val hits = remember(to) {
+            if (to.isBlank() || Directory.name(to).isNotBlank()) emptyList()
+            else Directory.search(to)
+        }
+        if (hits.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 160.dp)) {
+            items(hits) { e ->
+                ListItem(
+                    headlineContent = { Text(e.name) },
+                    supportingContent = { Text(e.number) },
+                    modifier = Modifier.clickable { to = e.number }
+                )
+                HorizontalDivider()
+            }
+        }
+    }
     OutlinedTextField(
         body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Mesaj") }
     )
@@ -462,6 +481,8 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
             TextButton(onBack) { Text("Vazgec") }
         }
 
+        Text("Rehberden ${Directory.size()} kayit alindi.")
+
         Spacer(Modifier.height(24.dp))
         Text("Rolu sifirlamak konusmalari ve anahtari da siler.")
         Button({
@@ -470,6 +491,7 @@ fun SettingsUi(ctx: Context, onBack: () -> Unit) {
             Prefs.setKey(ctx, "")
             Prefs.setSeq(ctx, 0)
             Chats.clear()
+            Directory.clear()
             (ctx as? Activity)?.recreate()
         }) { Text("Rolu sifirla") }
     }
