@@ -280,7 +280,7 @@ Ekranda 8 karakterlik bir **eşleşme anahtarı** görünecek; bunu not al.
 
 ```bash
 PKG=com.mtlive.relay
-for P in RECEIVE_SMS READ_SMS SEND_SMS READ_PHONE_STATE READ_CALL_LOG READ_CONTACTS; do
+for P in RECEIVE_SMS READ_SMS SEND_SMS READ_PHONE_STATE READ_CALL_LOG \n         READ_CONTACTS ANSWER_PHONE_CALLS CALL_PHONE; do
   adb shell pm grant $PKG android.permission.$P
 done
 adb shell dumpsys deviceidle whitelist +$PKG
