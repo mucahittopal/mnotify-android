@@ -66,6 +66,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -486,6 +488,7 @@ fun ClientScreen(onRoleReset: () -> Unit) {
     var call by remember { mutableStateOf<JSONObject?>(null) }
     var open by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(false) }
+    var tab by remember { mutableIntStateOf(0) }
 
     DisposableEffect(Unit) {
         ClientService.onEvent = { o ->
@@ -540,7 +543,15 @@ fun ClientScreen(onRoleReset: () -> Unit) {
             call?.let { c -> CallCard(c) { call = null } }
 
             if (current == null) {
-                ChatList(remember(tick) { Chats.all() }) { open = it }
+                val missed = remember(tick) { Calls.missedCount() }
+                TabRow(selectedTabIndex = tab) {
+                    Tab(tab == 0, { tab = 0 }, text = { Text("Mesajlar") })
+                    Tab(tab == 1, { tab = 1 }, text = {
+                        Text(if (missed > 0) "Çağrılar ($missed)" else "Çağrılar")
+                    })
+                }
+                if (tab == 0) ChatList(remember(tick) { Chats.all() }) { open = it }
+                else CallList(remember(tick) { Calls.all() }) { open = it }
             } else {
                 ChatThread(current, chat) { tick++ }
             }
@@ -644,6 +655,67 @@ private fun ColumnScope.ChatList(chats: List<Chats.Chat>, onOpen: (String) -> Un
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable { onOpen(Chats.key(chat.addr)) }
+            )
+        }
+    }
+}
+
+/**
+ * Çağrı geçmişi. Cevapsız çağrılar vurgulanıyor; dokununca o numaranın
+ * konuşması açılıyor, yanındaki düğme geri arıyor.
+ */
+@Composable
+private fun ColumnScope.CallList(calls: List<Calls.Entry>, onOpen: (String) -> Unit) {
+    if (calls.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                "Henüz çağrı yok.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge
+            )
+        }
+        return
+    }
+
+    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 88.dp)) {
+        items(calls) { e ->
+            val missed = e.kind == Calls.Kind.CEVAPSIZ
+            ListItem(
+                leadingContent = { Avatar(e.title) },
+                headlineContent = {
+                    Text(
+                        e.title,
+                        fontWeight = if (missed) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (missed) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                },
+                supportingContent = {
+                    Text(
+                        when (e.kind) {
+                            Calls.Kind.CEVAPSIZ -> "Cevapsız çağrı"
+                            Calls.Kind.GELEN -> "Gelen çağrı"
+                            Calls.Kind.GIDEN -> "Giden çağrı"
+                        }
+                    )
+                },
+                trailingContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stamp(e.ts),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton({
+                            ClientService.send(msg("call_dial", "number" to e.number))
+                        }) { Icon(Icons.Default.Call, "Geri ara") }
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable {
+                    if (e.number.isNotBlank()) onOpen(Chats.key(e.number))
+                }
             )
         }
     }

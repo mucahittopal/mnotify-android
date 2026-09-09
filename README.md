@@ -60,6 +60,7 @@ TCP soketi kuruyor, arada başka kimse yok.
 | İstemci bağlı değilken mesajları biriktirme | ✅ |
 | Bildirimden hızlı cevap yazma | ✅ |
 | Konuşma bazlı gruplanmış mesaj listesi | ✅ |
+| Çağrı geçmişi ve cevapsız çağrı bildirimi | ✅ |
 | Sunucu telefonun pil ve sinyal durumu | ✅ |
 | Rehber senkronizasyonu ve kişi seçici | ✅ |
 | Aynı WiFi ağı üzerinden çalışma (hotspot gerekmez) | ✅ |
@@ -243,7 +244,9 @@ oynatıldığı için **10 dakikadan eski olaylar sessiz eklenir** — yoksa gü
 Material 3. Android 12+ cihazlarda sistem duvar kağıdından türetilen dinamik
 renkler, altında uygulama ikonunun turkuazına dayanan açık/koyu tema.
 
-- Konuşma listesi: baş harf avatarı, son mesaj, saat
+- İki sekme: **Mesajlar** ve **Çağrılar**; cevapsız çağrı sayısı sekmede
+- Konuşma listesi: baş harf avatarı, son mesaj, tarih/saat
+- Çağrı listesi: gelen / cevapsız / giden ayrımı, tek dokunuşla geri arama
 - Konuşma: hizalanmış mesaj balonları
 - Bağlantı durumu: yeşil/kırmızı şerit, sunucunun pili ve sinyali
 - Sunucu ekranı: anahtar (tek aralıklı yazı tipi) ve kare kod
@@ -395,7 +398,7 @@ Kotlin, Android bağımlılığı yok.
 ./gradlew test
 ```
 
-32 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
+40 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
 (`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
 tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama.
 
@@ -567,7 +570,7 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
     │       ├── AndroidManifest.xml
     │       ├── java/com/mtlive/relay/
     │       │   ├── Core.kt          Prefs, Auth, Journal, Bus, Notif
-    │       │   ├── Chats.kt         istemcide konuşma deposu + rehber kopyası
+    │       │   ├── Chats.kt         istemcide konuşma, çağrı ve rehber deposu
     │       │   ├── Link.kt          taşıyıcı soyutlaması (TCP / Bluetooth)
     │       │   ├── Pairing.kt       QR yükü: anahtar + adres + port
     │       │   ├── Qr.kt            kare kod üretimi ve kamera okuyucu
@@ -600,6 +603,7 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 | Yeni telefon olayı yakalamak | `Receivers.kt` + manifest `<receiver>` |
 | Bildirim görünümü ve sesleri | `Core.kt` → `Notif` |
 | Konuşma gruplama / tekrar eleme | `Chats.kt` → `Chats` |
+| Çağrı geçmişi ve sınıflandırma | `Chats.kt` → `Calls` |
 | Rehber kopyası ve kişi arama | `Chats.kt` → `Directory` |
 | Arayüz | `MainActivity.kt` → `ClientScreen()` |
 | Ayarlar ve rol değişimi | `MainActivity.kt` → `SettingsScreen()` |

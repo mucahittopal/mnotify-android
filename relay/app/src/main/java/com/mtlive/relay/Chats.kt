@@ -151,3 +151,94 @@ object Directory {
     @Synchronized
     fun clear() = byKey.clear()
 }
+
+/**
+ * İstemcideki çağrı geçmişi.
+ *
+ * Çağrı bildirimi yalnızca çağrı sürerken duruyor; telefona o anda bakmayan
+ * kullanıcı çağrının olduğunu hiç öğrenemiyordu. Burada kalıcı bir kayıt
+ * tutuluyor ve arayüzde mesajların yanında ayrı bir bölüm olarak gösteriliyor.
+ *
+ * [Chats] gibi bellekte durur; kalıcı kaynak sunucudaki journal, bağlantı
+ * kurulunca resume ile yeniden doluyor.
+ */
+object Calls {
+
+    enum class Kind { GELEN, CEVAPSIZ, GIDEN }
+
+    data class Entry(val number: String, val name: String, val ts: Long, val kind: Kind) {
+        val title: String get() = name.ifBlank { number.ifBlank { "Bilinmeyen" } }
+    }
+
+    private val list = mutableListOf<Entry>()
+
+    // Süren çağrının durumu: bitince (IDLE) sonuçlandırılıp listeye yazılıyor.
+    private var openKind: Kind? = null
+    private var openNumber = ""
+    private var openName = ""
+    private var openTs = 0L
+    private var answered = false
+
+    /**
+     * Sunucudan gelen çağrı durumlarını yürütür. Sonuçlanan çağrıyı döner,
+     * böylece çağıran taraf cevapsız çağrı için bildirim açabilir.
+     */
+    @Synchronized
+    fun onState(state: String, number: String, name: String, ts: Long): Entry? {
+        when (state) {
+            "RINGING", "DIALING" -> {
+                if (openKind == null) {
+                    openKind = if (state == "DIALING") Kind.GIDEN else Kind.GELEN
+                    openTs = ts
+                    answered = false
+                }
+                // Numarasız kopya önce gelebiliyor; dolusunu kaçırma.
+                if (number.isNotBlank()) openNumber = number
+                if (name.isNotBlank()) openName = name
+            }
+
+            "OFFHOOK" -> {
+                answered = true
+                if (number.isNotBlank()) openNumber = number
+                if (name.isNotBlank()) openName = name
+            }
+
+            "IDLE" -> {
+                val k = openKind ?: return null
+                val kind = when {
+                    k == Kind.GIDEN -> Kind.GIDEN
+                    answered -> Kind.GELEN
+                    else -> Kind.CEVAPSIZ
+                }
+                val e = Entry(openNumber, openName.ifBlank { Directory.name(openNumber) }, openTs, kind)
+                openKind = null
+                openNumber = ""
+                openName = ""
+                answered = false
+
+                // Aynı çağrı iki kez sonuçlanmasın (IDLE de çift geliyor).
+                if (list.any { it.ts == e.ts && it.kind == e.kind }) return null
+                list.add(e)
+                list.sortByDescending { it.ts }
+                if (list.size > 200) list.subList(200, list.size).clear()
+                return e
+            }
+        }
+        return null
+    }
+
+    @Synchronized
+    fun all(): List<Entry> = list.toList()
+
+    @Synchronized
+    fun missedCount(): Int = list.count { it.kind == Kind.CEVAPSIZ }
+
+    @Synchronized
+    fun clear() {
+        list.clear()
+        openKind = null
+        openNumber = ""
+        openName = ""
+        answered = false
+    }
+}

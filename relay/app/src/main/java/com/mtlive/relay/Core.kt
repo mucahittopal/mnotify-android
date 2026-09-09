@@ -344,6 +344,7 @@ object Notif {
 
     const val ID_CALL = 50
     const val ID_ALERT = 51
+    const val ID_MISSED = 52
 
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -485,6 +486,27 @@ object Notif {
                 .build()
         )
     }
+
+    /**
+     * Cevapsız çağrı bildirimi. Çağrı bildirimi çağrı bitince kapandığı için
+     * o anda telefona bakmayan kullanıcı çağrıdan hiç haberdar olmuyordu.
+     * Bu bildirim kalıcı: kullanıcı kapatana ya da dokunana kadar durur.
+     */
+    fun missedCall(c: Context, e: Calls.Entry) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            ID_MISSED,
+            NotificationCompat.Builder(c, CALL_CH)
+                .setContentTitle("Cevapsız çağrı")
+                .setContentText(e.title)
+                .setSmallIcon(R.drawable.ic_stat_call)
+                .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pi(c))
+                .setAutoCancel(true)
+                .setShowWhen(true)
+                .setWhen(e.ts)
+                .build()
+        )
 
     /**
      * Çağrı bildirimi. CallStyle kullanıldığı için sistem bunu gerçek bir çağrı

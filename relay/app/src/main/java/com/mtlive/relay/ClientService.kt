@@ -429,14 +429,24 @@ class ClientService : Service() {
                 Notif.alert(this, "Relay hatası", o.optString("detail"))
             }
             "call" -> {
+                val ts = o.optLong("ts")
+                val state = o.optString("state")
+                val number = o.optString("number")
+                val name = o.optString("name")
+                val who = name.ifBlank { number.ifBlank { "" } }
+
+                // Geçmiş her durumda işlenir - kuyruk oynatılırken de çağrı
+                // kaydı oluşsun. Cevapsız çağrı bildirimi yalnızca taze olanda.
+                Calls.onState(state, number, name, ts)?.let { done ->
+                    if (done.kind == Calls.Kind.CEVAPSIZ &&
+                        System.currentTimeMillis() - done.ts < 60_000L
+                    ) Notif.missedCall(this, done)
+                }
+
                 // Kuyruk oynatılırken saatler öncesinin RINGING'i hayalet zil
                 // çaldırıyor, ardından gelen IDLE de o an süren gerçek bir
                 // çağrının bildirimini kapatıyordu. Eski çağrılar atlanır.
-                if (System.currentTimeMillis() - o.optLong("ts") > 60_000L) return
-
-                val state = o.optString("state")
-                val who = o.optString("name")
-                    .ifBlank { o.optString("number").ifBlank { "" } }
+                if (System.currentTimeMillis() - ts > 60_000L) return
 
                 // Android PHONE_STATE'i aynı durum için iki kez yayınlıyor ve
                 // biri numarasız geliyor. Numarasız kopyayı, hemen öncesinde
