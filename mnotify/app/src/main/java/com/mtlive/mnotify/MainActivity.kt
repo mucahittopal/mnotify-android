@@ -525,9 +525,13 @@ fun PairScreen(ctx: Context, done: (String) -> Unit) {
 /**
  * İstemci arayüzü. İki kademe: konuşma listesi ve tek konuşma.
  *
- * [Chats] gözlemlenebilir bir yapı değil; servisten olay geldikçe [tick] artıyor
- * ve türetilen listeler yeniden hesaplanıyor. Olaylar soket thread'inden geldiği
- * için ana thread'e post ediliyor.
+ * Depolar gözlemlenebilir değil; [Stores] değişimi duyuruyor ve [tick] o sinyalle
+ * artıp türetilen listeleri yeniden hesaplatıyor. Tazeleme kaynağı olayın
+ * kendisi değil verinin değişmesi: bildirimden hızlı cevap yazma yolu servisten
+ * hiç geçmiyor ama depoyu değiştirdiği için artık o da ekrana yansıyor.
+ *
+ * Sinyal soket thread'inden ve yayın alıcılarından gelebildiği için ana thread'e
+ * post ediliyor.
  */
 @Composable
 fun ClientScreen(onRoleReset: () -> Unit) {
@@ -542,23 +546,23 @@ fun ClientScreen(onRoleReset: () -> Unit) {
     var status by remember { mutableStateOf(ClientService.statusLine()) }
 
     DisposableEffect(Unit) {
+        // Veri değişimi -> listeleri tazele.
+        Stores.observe { main.post { tick++ } }
+
+        // Servis olayları yalnızca depoya girmeyen durumu taşıyor.
         ClientService.onEvent = { o ->
             main.post {
                 when (o.optString("t")) {
                     "_state" -> ok = o.optBoolean("ok")
-                    // Nabız 20 saniyede bir geliyor ama yalnızca durum metnini
-                    // değiştiriyor; listeleri boşuna yeniden hesaplatmasın.
                     "status" -> status = ClientService.statusLine()
-                    "call" -> {
-                        call = if (o.optString("state") == "IDLE") null else o
-                        tick++
-                    }
-
-                    else -> tick++
+                    "call" -> call = if (o.optString("state") == "IDLE") null else o
                 }
             }
         }
-        onDispose { ClientService.onEvent = null }
+        onDispose {
+            ClientService.onEvent = null
+            Stores.observe(null)
+        }
     }
 
     if (settings) {
@@ -600,6 +604,9 @@ fun ClientScreen(onRoleReset: () -> Unit) {
             call?.let { c -> CallCard(c) { call = null } }
 
             if (current == null) {
+                // Sekmeye bakıldığında cevapsızlar görülmüş sayılır; yoksa rozet
+                // sonsuza dek birikiyordu.
+                LaunchedEffect(tab, tick) { if (tab == 1) Calls.markSeen() }
                 val missed = remember(tick) { Calls.missedCount() }
                 TabRow(selectedTabIndex = tab) {
                     Tab(tab == 0, { tab = 0 }, text = { Text("Mesajlar") })
@@ -610,7 +617,7 @@ fun ClientScreen(onRoleReset: () -> Unit) {
                 if (tab == 0) ChatList(remember(tick) { Chats.all() }) { open = it }
                 else CallList(remember(tick) { Calls.all() }) { open = it }
             } else {
-                ChatThread(current, chat) { tick++ }
+                ChatThread(current, chat)
             }
         }
     }
@@ -764,7 +771,7 @@ private fun ColumnScope.CallList(calls: List<Calls.Entry>, onOpen: (String) -> U
 
 /** key boş ise yeni konuşma: numara elle girilir ya da rehberden seçilir. */
 @Composable
-private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, onSent: () -> Unit) {
+private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
     var to by remember(key) { mutableStateOf(chat?.addr ?: "") }
     var body by remember(key) { mutableStateOf("") }
     var failed by remember(key) { mutableStateOf(false) }
@@ -827,7 +834,6 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, onSent: () ->
                         Chats.add(to, "", body, true, System.currentTimeMillis())
                         body = ""
                         failed = false
-                        onSent()
                     } else failed = true
                 }
             },

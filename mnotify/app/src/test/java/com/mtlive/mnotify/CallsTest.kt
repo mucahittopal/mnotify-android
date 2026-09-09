@@ -99,6 +99,27 @@ class CallsTest {
     }
 
     @Test
+    fun `rozet görüldükten sonra sıfırlanıyor`() {
+        akis(Triple("RINGING", "+905321111111", 1000L), Triple("IDLE", "", 2000L))
+        akis(Triple("RINGING", "+905322222222", 3000L), Triple("IDLE", "", 4000L))
+        assertEquals(2, Calls.missedCount())
+
+        Calls.markSeen()
+        assertEquals(0, Calls.missedCount())
+
+        // Görüldükten sonra gelen yeni cevapsız yine sayılmalı.
+        akis(Triple("RINGING", "+905323333333", 9000L), Triple("IDLE", "", 9500L))
+        assertEquals(1, Calls.missedCount())
+    }
+
+    @Test
+    fun `görülmüş çağrı listeden silinmiyor`() {
+        akis(Triple("RINGING", "+905321111111", 1000L), Triple("IDLE", "", 2000L))
+        Calls.markSeen()
+        assertEquals(1, Calls.all().size)
+    }
+
+    @Test
     fun `isim boşsa rehberden çözülüyor`() {
         Directory.replace(listOf(Directory.Entry("Ayşe", "+905321234567")))
         akis(Triple("RINGING", "+905321234567", 1000L), Triple("IDLE", "", 2000L))

@@ -249,7 +249,9 @@ renkler, altında uygulama ikonunun turkuazına dayanan açık/koyu tema.
   Türkçe harf dağılımı (ç 2'de, ğ ve ı/i 4'te, ö 6'da, ş 7'de, ü 8'de), her
   kelime ayrı eşleşiyor, yani soyadın tuşlarından da bulunabiliyor
 - Konuşma listesi: baş harf avatarı, son mesaj, tarih/saat
-- Çağrı listesi: gelen / cevapsız / giden ayrımı, tek dokunuşla geri arama
+- Çağrı listesi: gelen / cevapsız / giden ayrımı, tek dokunuşla geri arama.
+  Cevapsız rozeti sekmeye bakılınca sıfırlanır; her arayanın cevapsız çağrısı
+  ayrı bildirim alır
 - Konuşma: hizalanmış mesaj balonları
 - Bağlantı durumu: yeşil/kırmızı şerit, sunucunun pili ve sinyali
 - Sunucu ekranı: anahtar (tek aralıklı yazı tipi) ve kare kod

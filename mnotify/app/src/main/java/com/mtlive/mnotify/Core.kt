@@ -348,7 +348,6 @@ object Notif {
 
     const val ID_CALL = 50
     const val ID_ALERT = 51
-    const val ID_MISSED = 52
 
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -494,7 +493,9 @@ object Notif {
      */
     fun missedCall(c: Context, e: Calls.Entry) =
         c.getSystemService(NotificationManager::class.java).notify(
-            ID_MISSED,
+            // Sabit kimlik ikinci cevapsız çağrının birinciyi ezmesine yol
+            // açıyordu; arayan başına ayrı bildirim.
+            Chats.missedNotifId(Chats.key(e.number)),
             NotificationCompat.Builder(c, CALL_CH)
                 .setContentTitle("Cevapsız çağrı")
                 .setContentText(e.title)

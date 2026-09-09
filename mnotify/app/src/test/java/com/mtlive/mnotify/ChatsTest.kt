@@ -10,6 +10,7 @@ class ChatsTest {
     @Before
     fun temizle() {
         Chats.clear()
+        Calls.clear()
         Directory.clear()
     }
 

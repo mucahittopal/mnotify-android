@@ -12,6 +12,30 @@ import java.util.Locale
  * kurulunca gelen backlog. Aynı mesaj iki kaynaktan da gelebildiği için
  * [add] tekrarı eler.
  */
+/**
+ * Depolar değiştiğinde arayüzün haberi olması için tek sinyal.
+ *
+ * [Chats], [Calls] ve [Directory] düz singleton; kendiliğinden gözlemlenebilir
+ * değiller. Arayüz eskiden servisten olay geldikçe kendini tazeliyordu, ama
+ * bildirimden hızlı cevap yazma yolu ([ReplyReceiver]) doğrudan [Chats.add]
+ * çağırıyor ve o yoldan hiç olay geçmiyor - gönderilen mesaj listede
+ * görünmüyordu. Artık tazeleme kaynağı olayın kendisi değil, verinin değişmesi.
+ */
+object Stores {
+
+    @Volatile
+    private var listener: (() -> Unit)? = null
+
+    /** Yalnızca görünürdeki ekran dinler; çıkarken null geçer. */
+    fun observe(l: (() -> Unit)?) {
+        listener = l
+    }
+
+    fun changed() {
+        listener?.invoke()
+    }
+}
+
 /** İsim yoksa numaraya, o da yoksa "Bilinmeyen"e düşer. */
 fun displayName(name: String, number: String): String =
     name.ifBlank { number.ifBlank { "Bilinmeyen" } }
@@ -39,8 +63,13 @@ object Chats {
         return if (digits.length >= 9) digits.takeLast(9) else addr.trim().ifBlank { "?" }
     }
 
-    /** Bildirimlerin konuşma başına sabit kimliği. 1, 2 ve 50 servise ait. */
-    fun notifId(k: String): Int = 1000 + (k.hashCode() % 1000 + 1000) % 1000
+    /** Bildirimlerin konuşma başına sabit kimliği. 1, 2, 50 ve 51 servise ait. */
+    fun notifId(k: String): Int = 1000 + slot(k)
+
+    /** Cevapsız çağrı bildirimleri ayrı aralıkta; konuşmalarla çakışmasın. */
+    fun missedNotifId(k: String): Int = 2000 + slot(k)
+
+    private fun slot(k: String): Int = (k.hashCode() % 1000 + 1000) % 1000
 
     @Synchronized
     fun add(addr: String, name: String, body: String, out: Boolean, ts: Long): Chat {
@@ -60,6 +89,7 @@ object Chats {
         if (!dup) {
             chat.lines.add(Line(body, out, ts))
             chat.lines.sortBy { it.ts }
+            Stores.changed()
         }
         return chat
     }
@@ -78,10 +108,14 @@ object Chats {
             if (c.name.isBlank()) Directory.name(c.addr).takeIf { it.isNotBlank() }
                 ?.let { c.name = it }
         }
+        Stores.changed()
     }
 
     @Synchronized
-    fun clear() = map.clear()
+    fun clear() {
+        map.clear()
+        Stores.changed()
+    }
 }
 
 /**
@@ -129,6 +163,7 @@ object Directory {
             byKey.putAll(map)
             rows = built
         }
+        Stores.changed()
     }
 
     @Synchronized
@@ -221,6 +256,7 @@ object Directory {
     fun clear() {
         byKey.clear()
         rows = emptyList()
+        Stores.changed()
     }
 }
 
@@ -252,6 +288,9 @@ object Calls {
 
     private val list = mutableListOf<Entry>()
     private var open: Open? = null
+
+    /** Bu zamandan eski cevapsızlar görülmüş sayılır; rozet onları saymaz. */
+    private var seenUntil = 0L
 
     /**
      * Sunucudan gelen çağrı durumlarını yürütür. Sonuçlanan çağrıyı döner,
@@ -294,6 +333,7 @@ object Calls {
                 val at = list.indexOfFirst { it.ts <= e.ts }
                 list.add(if (at < 0) list.size else at, e)
                 if (list.size > 200) list.subList(200, list.size).clear()
+                Stores.changed()
                 return e
             }
         }
@@ -303,12 +343,24 @@ object Calls {
     @Synchronized
     fun all(): List<Entry> = list.toList()
 
+    /** Rozet yalnızca görülmemiş cevapsızları sayar, yoksa sonsuza dek birikir. */
     @Synchronized
-    fun missedCount(): Int = list.count { it.kind == Kind.CEVAPSIZ }
+    fun missedCount(): Int = list.count { it.kind == Kind.CEVAPSIZ && it.ts > seenUntil }
+
+    /** Çağrılar sekmesi açıldığında çağrılır. */
+    @Synchronized
+    fun markSeen() {
+        val newest = list.firstOrNull()?.ts ?: return
+        if (newest <= seenUntil) return
+        seenUntil = newest
+        Stores.changed()
+    }
 
     @Synchronized
     fun clear() {
         list.clear()
         open = null
+        seenUntil = 0
+        Stores.changed()
     }
 }
