@@ -181,22 +181,34 @@ class ClientService : Service() {
     }
 
     /**
-     * Denenecek adresler, bilinenden tahmine doğru: QR veya elle girilen adres,
-     * en son mDNS ile bulunan adres, ağ geçidi, son çare hotspot varsayılanı.
+     * Bilinen adresler: önce kullanıcının elle yazdığı, sonra en son öğrenilen.
+     *
+     * QR ve mDNS sonuçları [Prefs.found] alanına yazılıyor, [Prefs.host]
+     * yalnızca elle girileni tutuyor. Önceden ikisi aynı yere yazılıyordu;
+     * sunucunun IP'si DHCP ile değişince bayat adres listede kalıcı olarak
+     * birinci sırada kalıyor ve istemci bir daha bağlanamıyordu.
      */
-    private fun tcpHosts(): List<String> {
+    private fun knownHosts(): List<String> {
         val list = LinkedHashSet<String>()
         Prefs.host(this).takeIf { it.isNotBlank() }?.let { list += it }
         Prefs.found(this).takeIf { it.isNotBlank() }?.let { list += it }
+        return list.toList()
+    }
+
+    /** Ağ geçidi ve hotspot varsayılanı: bunlar bilgi değil tahmin. */
+    private fun guessHosts(): List<String> {
+        val list = LinkedHashSet<String>()
         gateway()?.let { list += it }
         list += "192.168.43.1"
         return list.toList()
     }
 
+    // Yerel ağda el sıkışma milisaniyeler sürer; ölü adreste uzun beklemenin
+    // anlamı yok, sıradakine geçmek daha hızlı.
     private fun dial(h: String, port: Int): Link? = try {
         TcpLink(
             Socket().apply {
-                connect(InetSocketAddress(h, port), 4000)
+                connect(InetSocketAddress(h, port), 1500)
                 keepAlive = true
             },
             h
@@ -205,17 +217,27 @@ class ClientService : Service() {
         null
     }
 
+    /**
+     * Sıra: bilinen adresler -> mDNS keşfi -> tahminler.
+     *
+     * Keşif tahminlerden önce geliyor çünkü ilan sunucunun kendisinden çıkıyor;
+     * ağ geçidi ve 192.168.43.1 yalnızca hotspot senaryosu için son çare.
+     */
     private fun connectTcp(): Link? {
         val port = Prefs.port(this)
-        for (h in tcpHosts()) dial(h, port)?.let { return it }
+        for (h in knownHosts()) dial(h, port)?.let { return it }
 
-        // Bilinen adreslerin hiçbiri tutmadı: sunucunun IP'si değişmiş olabilir.
-        // Aynı ağdaysak mDNS ilanı onu bulur ve adres kendini onarır.
-        val (h, p) = discover(this) ?: return null
-        return dial(h, p)?.also {
-            Prefs.setFound(this, h)
-            Prefs.setPort(this, p)
+        // Bilinen adres tutmadı: sunucunun IP'si değişmiş olabilir.
+        discover(this)?.let { (h, p) ->
+            dial(h, p)?.let {
+                Prefs.setFound(this, h)
+                Prefs.setPort(this, p)
+                return it
+            }
         }
+
+        for (h in guessHosts()) dial(h, port)?.let { return it }
+        return null
     }
 
     /**
@@ -407,6 +429,11 @@ class ClientService : Service() {
                 Notif.alert(this, "Relay hatası", o.optString("detail"))
             }
             "call" -> {
+                // Kuyruk oynatılırken saatler öncesinin RINGING'i hayalet zil
+                // çaldırıyor, ardından gelen IDLE de o an süren gerçek bir
+                // çağrının bildirimini kapatıyordu. Eski çağrılar atlanır.
+                if (System.currentTimeMillis() - o.optLong("ts") > 60_000L) return
+
                 val state = o.optString("state")
                 val who = o.optString("name")
                     .ifBlank { o.optString("number").ifBlank { "" } }

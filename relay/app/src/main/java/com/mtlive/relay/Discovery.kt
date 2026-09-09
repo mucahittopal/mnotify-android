@@ -62,7 +62,7 @@ class Advertiser(private val ctx: Context) {
  * değil; keşif geri çağrı tabanlı olduğundan sonuç bir latch ile bekleniyor.
  */
 @Suppress("DEPRECATION")
-fun discover(ctx: Context, timeoutMs: Long = 4000): Pair<String, Int>? {
+fun discover(ctx: Context, timeoutMs: Long = 7000): Pair<String, Int>? {
     val nsd = ctx.getSystemService(NsdManager::class.java) ?: return null
     val result = AtomicReference<Pair<String, Int>?>(null)
     val latch = CountDownLatch(1)
@@ -80,7 +80,9 @@ fun discover(ctx: Context, timeoutMs: Long = 4000): Pair<String, Int>? {
         override fun onServiceLost(s: NsdServiceInfo) {}
 
         override fun onServiceFound(s: NsdServiceInfo) {
-            if (s.serviceName != NSD_NAME) return
+            // Ad çakışırsa sistem sonuna sayı ekliyor ("Relay (2)"), tam
+            // eşitlik aramak o durumda ilanı gözden kaçırır.
+            if (s.serviceName?.startsWith(NSD_NAME) != true) return
             if (!busy.compareAndSet(false, true)) return
             nsd.resolveService(s, object : NsdManager.ResolveListener {
                 override fun onResolveFailed(si: NsdServiceInfo, e: Int) {

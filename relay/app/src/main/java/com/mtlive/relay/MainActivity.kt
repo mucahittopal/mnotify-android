@@ -24,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -90,6 +91,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -420,8 +422,9 @@ fun PairScreen(ctx: Context, done: (String) -> Unit) {
                 val info = Pairing.decode(text)
                 scanning = false
                 if (info == null) bad = true else {
-                    // QR sunucunun adresini de taşıyor; ağ geçidi tahminine gerek kalmıyor.
-                    if (info.host.isNotBlank()) Prefs.setHost(ctx, info.host)
+                    // QR'daki adres öğrenilen adres sayılır: bayatlarsa mDNS
+                    // onu değiştirebilsin diye host değil found alanına yazılır.
+                    if (info.host.isNotBlank()) Prefs.setFound(ctx, info.host)
                     Prefs.setPort(ctx, info.port)
                     done(info.key)
                 }
@@ -528,7 +531,8 @@ fun ClientScreen(onRoleReset: () -> Unit) {
                 detail = when {
                     !ok -> ClientService.authError ?: "Bağlantı yok"
                     status.isBlank() -> "Bağlı"
-                    else -> "Bağlı  ·  $status"
+                    // Pil ve sinyal bu telefonun değil, SIM'li telefonun.
+                    else -> "SIM'li telefon  ·  $status"
                 }
             )
             Spacer(Modifier.height(8.dp))
@@ -609,7 +613,11 @@ private fun ColumnScope.ChatList(chats: List<Chats.Chat>, onOpen: (String) -> Un
         return
     }
 
-    LazyColumn(Modifier.weight(1f)) {
+    // Alt boşluk olmadan yüzen düğme son konuşmanın üstüne biniyordu.
+    LazyColumn(
+        Modifier.weight(1f),
+        contentPadding = PaddingValues(bottom = 88.dp)
+    ) {
         items(chats, key = { Chats.key(it.addr) }) { chat ->
             ListItem(
                 leadingContent = { Avatar(chat.title) },
@@ -627,7 +635,11 @@ private fun ColumnScope.ChatList(chats: List<Chats.Chat>, onOpen: (String) -> Un
                 },
                 trailingContent = {
                     chat.last?.let {
-                        Text(clock(it.ts), style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            stamp(it.ts),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -644,10 +656,7 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, onSent: () ->
     var body by remember(key) { mutableStateOf("") }
     var failed by remember(key) { mutableStateOf(false) }
 
-    LazyColumn(Modifier.weight(1f), reverseLayout = true) {
-        items(chat?.lines.orEmpty().reversed()) { line -> Bubble(line) }
-    }
-
+    // Yeni mesajda alıcı seçimi önce gelmeli; boş listenin altında kalıyordu.
     if (chat == null) {
         OutlinedTextField(
             to, { to = it }, Modifier.fillMaxWidth(),
@@ -657,7 +666,7 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, onSent: () ->
             if (to.isBlank() || Directory.name(to).isNotBlank()) emptyList()
             else Directory.search(to)
         }
-        if (hits.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 170.dp)) {
+        if (hits.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 220.dp)) {
             items(hits) { e ->
                 ListItem(
                     leadingContent = { Avatar(e.name) },
@@ -667,6 +676,10 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, onSent: () ->
                 )
             }
         }
+    }
+
+    LazyColumn(Modifier.weight(1f), reverseLayout = true) {
+        items(chat?.lines.orEmpty().reversed()) { line -> Bubble(line) }
     }
 
     if (failed) Text(
@@ -794,7 +807,7 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                 scanning = false
                 if (info == null) bad = true else {
                     key = info.key
-                    if (info.host.isNotBlank()) host = info.host
+                    if (info.host.isNotBlank()) Prefs.setFound(ctx, info.host)
                     port = info.port.toString()
                 }
             },
@@ -957,5 +970,28 @@ private fun restart(ctx: Context, role: String) {
 }
 
 private val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault())
+private val dayMonth = SimpleDateFormat("d MMM", Locale.getDefault())
+private val dayMonthYear = SimpleDateFormat("d MMM yy", Locale.getDefault())
 
+/** Sohbet balonunda saat yeterli. */
 private fun clock(ts: Long): String = if (ts <= 0) "" else hhmm.format(Date(ts))
+
+/**
+ * Konuşma listesinde yalnızca saat göstermek dünkü mesajı bugünkü gibi
+ * gösteriyordu. Gün geçtikçe tarihe düşülüyor.
+ */
+private fun stamp(ts: Long): String {
+    if (ts <= 0) return ""
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = ts }
+
+    val sameYear = now.get(Calendar.YEAR) == then.get(Calendar.YEAR)
+    val dayDiff = if (sameYear) now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) else 999
+
+    return when {
+        sameYear && dayDiff == 0 -> hhmm.format(Date(ts))
+        sameYear && dayDiff == 1 -> "Dün"
+        sameYear -> dayMonth.format(Date(ts))
+        else -> dayMonthYear.format(Date(ts))
+    }
+}

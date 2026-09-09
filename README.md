@@ -182,8 +182,14 @@ dener. En son çalışan adres başa alınır ve `SharedPreferences`'a yazılır
 **Hotspot artık zorunlu değil.** İki cihaz aynı WiFi ağındaysa o yeterli;
 sunucunun adresi QR ile gelir. Adres bayatlarsa (DHCP yenilemesi, ağ değişimi)
 istemci **mDNS** ile sunucuyu yeniden bulur ve kaydı günceller. Denenen adres
-sırası: elle girilen ya da QR'dan gelen adres → en son mDNS ile bulunan →
-ağ geçidi → `192.168.43.1`.
+sırası: **elle girilen adres → öğrenilen adres → mDNS keşfi → ağ geçidi →
+`192.168.43.1`**. Keşif tahminlerden önce geliyor çünkü ilan sunucunun
+kendisinden çıkıyor; ağ geçidi ve `192.168.43.1` yalnızca hotspot senaryosu
+için son çare.
+
+QR ve mDNS sonuçları *öğrenilen adres* alanına yazılır, kullanıcının elle
+girdiği alana değil. Önceden ikisi aynı yere yazılıyordu ve sunucunun IP'si
+DHCP ile değişince bayat adres listede kalıcı olarak birinci sırada kalıyordu.
 
 **WiFi kilidi koşullu.** `WIFI_MODE_FULL_HIGH_PERF` WiFi güç tasarrufunu
 kapattığı için sürekli tutmak pahalı. Kilit yalnızca TCP üzerinden bağlı bir
