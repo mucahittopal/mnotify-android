@@ -48,7 +48,15 @@ class CallReceiver : BroadcastReceiver() {
         val num = i.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: ""
 
         val now = System.currentTimeMillis()
-        val dup = st == lastState && (num.isBlank() || num == lastNum) && now - lastAt < 3000
+        val sameBurst = st == lastState && now - lastAt < 3000
+
+        // Yeni duruma geçildiğinde önceki çağrının numarası taşınmamalı: aynı
+        // kişi tekrar aradığında numaralı olay, numarasız olanın ardından
+        // "aynı numara" görünüp kopya sanılıyor ve düşüyordu.
+        if (!sameBurst) lastNum = ""
+
+        // Kopya, aynı seri içinde yeni bilgi getirmeyen olaydır.
+        val dup = sameBurst && (num.isBlank() || num == lastNum)
         lastState = st
         lastAt = now
         if (num.isNotBlank()) lastNum = num

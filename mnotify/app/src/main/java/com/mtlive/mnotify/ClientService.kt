@@ -440,13 +440,20 @@ class ClientService : Service() {
         val number = o.optString("number")
         val name = o.optString("name")
 
-        Calls.onState(state, number, name, o.optLong("ts"))?.let { done ->
-            if (!replay && done.kind == Calls.Kind.CEVAPSIZ) Notif.missedCall(this, done)
-        }
+        val finished = Calls.onState(state, number, name, o.optLong("ts"))
+        if (!replay && finished?.kind == Calls.Kind.CEVAPSIZ) Notif.missedCall(this, finished)
 
         if (replay) return
-        if (state == "IDLE") Notif.clearCall(this)
-        else Notif.call(this, displayName(name, number), state)
+        if (state == "IDLE") {
+            Notif.clearCall(this)
+            return
+        }
+
+        // Olayın kendisi numarasızsa süren çağrıda biriken kimliğe düş;
+        // aksi halde çağrı cevaplandığında bildirim "Bilinmeyen"e dönüyordu.
+        val who = if (name.isNotBlank() || number.isNotBlank()) displayName(name, number)
+        else Calls.openTitle().ifBlank { "Bilinmeyen" }
+        Notif.call(this, who, state)
     }
 
     override fun onDestroy() {

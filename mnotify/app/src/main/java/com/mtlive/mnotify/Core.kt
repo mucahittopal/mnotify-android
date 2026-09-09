@@ -346,6 +346,12 @@ object Notif {
     const val SMS_CH = "mn_sms"
     const val CALL_CH = "mn_call"
 
+    /**
+     * Süren çağrı ayrı ve sessiz bir kanalda: çağrı cevaplandığında bildirim
+     * güncelleniyor ve zil sesli kanalda kalırsa yeniden çalıyordu.
+     */
+    const val CALL_ON_CH = "mn_call_on"
+
     const val ID_CALL = 50
     const val ID_ALERT = 51
 
@@ -373,6 +379,17 @@ object Notif {
                         .build()
                 )
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
+        )
+
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CALL_ON_CH, "Süren çağrı", NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Diğer telefonda süren çağrı"
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         )
 
@@ -519,11 +536,13 @@ object Notif {
         val person = Person.Builder().setName(who).setImportant(true).build()
         val ringing = state == "RINGING"
 
-        val b = NotificationCompat.Builder(c, CALL_CH)
+        val b = NotificationCompat.Builder(c, if (ringing) CALL_CH else CALL_ON_CH)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (ringing) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
             .setOngoing(true)
+            // Aynı bildirimin güncellenmesi zili yeniden çaldırmasın.
+            .setOnlyAlertOnce(true)
             .setContentIntent(pi(c))
             .setStyle(
                 if (ringing) NotificationCompat.CallStyle.forIncomingCall(

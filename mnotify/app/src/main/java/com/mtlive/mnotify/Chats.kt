@@ -340,6 +340,13 @@ object Calls {
         return null
     }
 
+    /**
+     * Süren çağrının başlığı. OFFHOOK gibi durum olayları numarasız geldiği
+     * için bildirimde "Bilinmeyen" görünmesin diye biriken kimlik kullanılıyor.
+     */
+    @Synchronized
+    fun openTitle(): String = open?.let { displayName(it.name, it.number) }.orEmpty()
+
     @Synchronized
     fun all(): List<Entry> = list.toList()
 

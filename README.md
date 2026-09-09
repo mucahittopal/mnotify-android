@@ -224,7 +224,12 @@ tanımlanıyor ve cihazın kendi ayarları kullanılıyor:
 |---|---|---|---|
 | `mn_bg` | MIN | yok | servisi ayakta tutan kalıcı bildirim |
 | `mn_sms` | HIGH | cihazın **bildirim sesi** | gelen SMS |
-| `mn_call` | HIGH | cihazın **zil sesi** | gelen çağrı |
+| `mn_call` | HIGH | cihazın **zil sesi** | çalan çağrı |
+| `mn_call_on` | LOW | yok | süren çağrı |
+
+Çağrı cevaplandığında bildirim sessiz kanala geçer, yoksa güncelleme zili
+yeniden çaldırıyordu. `setOnlyAlertOnce` ile aynı bildirimin tazelenmesi de
+uyarı üretmiyor.
 
 Çağrı bildirimi `CallStyle` kullanıyor, yani sistem onu gerçek bir çağrı gibi
 gösteriyor: kilit ekranında cevapla/reddet düğmeleriyle ve `USAGE_NOTIFICATION_RINGTONE`
