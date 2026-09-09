@@ -91,13 +91,33 @@ object Directory {
 
     data class Entry(val name: String, val number: String)
 
+    /**
+     * Aramada kullanılan hazır alanlar. Rehber 1500 kaydı aşabildiği için
+     * sıralama ve tuş karşılıkları her tuş vuruşunda değil, rehber
+     * yenilenirken bir kez hesaplanıyor.
+     */
+    private class Row(
+        val entry: Entry,
+        val folded: String,
+        val digits: String,
+        val t9: List<String>
+    )
+
     private val byKey = LinkedHashMap<String, Entry>()
+    private var rows: List<Row> = emptyList()
+
+    // Türkçe sıralama: ç c'den, ş s'den, ı i'den sonra gelmeli.
+    private val tr: Collator = Collator.getInstance(Locale("tr", "TR"))
 
     @Synchronized
     fun replace(list: List<Entry>) {
         byKey.clear()
         // Aynı kişinin birden fazla numarası ayrı kayıt; anahtar numaraya göre.
         list.forEach { byKey[Chats.key(it.number)] = it }
+
+        rows = byKey.values
+            .sortedWith { a, b -> tr.compare(a.name, b.name) }
+            .map { Row(it, fold(it.name), it.number.filter(Char::isDigit), t9Words(it.name)) }
     }
 
     @Synchronized
@@ -130,27 +150,63 @@ object Directory {
         return sb.toString()
     }
 
-    // Türkçe sıralama: ç c'den, ş s'den, ı i'den sonra gelmeli.
-    private val tr: Collator = Collator.getInstance(Locale("tr", "TR"))
+    /**
+     * Telefon tuş takımının Türkçe harf dağılımı (E.161'in Türkçe uyarlaması):
+     * ç 2'de, ğ ve ı/i 4'te, ö 6'da, ş 7'de, ü 8'de.
+     *
+     * Numara alanında tuş takımı açık olduğu için isim yazılamıyor; T9 ile
+     * aynı tuşlardan isim de aranabiliyor.
+     */
+    private fun t9(c: Char): Char? = when (c.lowercaseChar()) {
+        'a', 'b', 'c', 'ç' -> '2'
+        'd', 'e', 'f' -> '3'
+        'g', 'ğ', 'h', 'ı', 'i' -> '4'
+        'j', 'k', 'l' -> '5'
+        'm', 'n', 'o', 'ö' -> '6'
+        'p', 'q', 'r', 's', 'ş' -> '7'
+        't', 'u', 'ü', 'v' -> '8'
+        'w', 'x', 'y', 'z' -> '9'
+        else -> null
+    }
 
-    /** İsim veya numara içinde arar. Boş sorgu ilk 50 kaydı döner. */
+    /**
+     * İsmin her kelimesinin tuş karşılığı. Kelime kelime tutuluyor ki
+     * "Ahmet Yılmaz" kaydı soyadın baş harflerinden de bulunabilsin.
+     */
+    private fun t9Words(name: String): List<String> =
+        name.split(' ', '	', '-', '.', ',').mapNotNull { w ->
+            w.mapNotNull { t9(it) }.joinToString("").ifBlank { null }
+        }
+
+    /**
+     * İsim, numara veya tuş karşılığı üzerinden arar.
+     * Boş sorgu ilk 50 kaydı döner.
+     */
     @Synchronized
     fun search(q: String): List<Entry> {
-        val all = byKey.values.sortedWith { a, b -> tr.compare(a.name, b.name) }
         val t = q.trim()
-        if (t.isBlank()) return all.take(50)
+        if (t.isBlank()) return rows.take(50).map { it.entry }
 
         val needle = fold(t)
         val digits = t.filter(Char::isDigit)
-        return all.filter { e ->
-            fold(e.name).contains(needle) ||
-                    (digits.isNotEmpty() && e.number.filter(Char::isDigit).contains(digits))
-        }.take(50)
+
+        return rows.filter { r ->
+            r.folded.contains(needle) ||
+                    (digits.isNotEmpty() && (
+                            r.digits.contains(digits) ||
+                                    // T9: kelimelerden biri girilen tuşlarla başlıyorsa.
+                                    r.t9.any { it.startsWith(digits) }
+                            ))
+        }.take(50).map { it.entry }
     }
 
     @Synchronized
-    fun clear() = byKey.clear()
+    fun clear() {
+        byKey.clear()
+        rows = emptyList()
+    }
 }
+
 
 /**
  * İstemcideki çağrı geçmişi.

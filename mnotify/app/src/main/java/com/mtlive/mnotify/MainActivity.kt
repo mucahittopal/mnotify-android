@@ -770,13 +770,13 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, onSent: () ->
     // Yeni mesajda alıcı seçimi önce gelmeli; boş listenin altında kalıyordu.
     if (chat == null) {
         Field(
-            to, { to = it }, "Numara",
+            to, { to = it }, "Numara ya da tuşlarla isim",
             Modifier.fillMaxWidth(),
             icon = Icons.Default.Call,
             numeric = true
         )
-        // Tuş takımı açıkken isim yazılamıyor; rehber sorgu boşken de listelenir
-        // ki kişi elle yazılmadan seçilebilsin.
+        // Tuş takımı açıkken harf yazılamıyor; isim T9 ile aranıyor (Directory)
+        // ve sorgu boşken rehberin tamamı listeleniyor.
         val hits = remember(to) {
             if (Directory.name(to).isNotBlank()) emptyList() else Directory.search(to)
         }

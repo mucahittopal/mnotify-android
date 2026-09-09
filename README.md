@@ -245,6 +245,9 @@ Material 3. Android 12+ cihazlarda sistem duvar kağıdından türetilen dinamik
 renkler, altında uygulama ikonunun turkuazına dayanan açık/koyu tema.
 
 - İki sekme: **Mesajlar** ve **Çağrılar**; cevapsız çağrı sayısı sekmede
+- Numara alanı tuş takımı açıyor, isim **T9 ile** aranıyor: `24638` → Ahmet.
+  Türkçe harf dağılımı (ç 2'de, ğ ve ı/i 4'te, ö 6'da, ş 7'de, ü 8'de), her
+  kelime ayrı eşleşiyor, yani soyadın tuşlarından da bulunabiliyor
 - Konuşma listesi: baş harf avatarı, son mesaj, tarih/saat
 - Çağrı listesi: gelen / cevapsız / giden ayrımı, tek dokunuşla geri arama
 - Konuşma: hizalanmış mesaj balonları
@@ -398,7 +401,7 @@ Kotlin, Android bağımlılığı yok.
 ./gradlew test
 ```
 
-40 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
+42 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
 (`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
 tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama.
 

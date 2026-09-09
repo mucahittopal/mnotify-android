@@ -169,6 +169,39 @@ class ChatsTest {
     }
 
     @Test
+    fun `T9 ile isimden arama`() {
+        Directory.replace(
+            listOf(
+                Directory.Entry("Ahmet Yılmaz", "+905321234567"),
+                Directory.Entry("Ayşe Kaya", "+905339876543"),
+                Directory.Entry("Gökhan Şahin", "+905351112233")
+            )
+        )
+        // 2=abcç, 4=gğhıi, 6=mnoö, 3=def, 8=tuüv  ->  "ahmet" = 24638
+        assertEquals(listOf("Ahmet Yılmaz"), Directory.search("24638").map { it.name })
+        // Soyadından da bulunmalı: "yilmaz" = 9451629
+        assertEquals(listOf("Ahmet Yılmaz"), Directory.search("945").map { it.name })
+        // Türkçe harfler kendi tuşlarında: "ayşe" = 2973
+        assertEquals(listOf("Ayşe Kaya"), Directory.search("2973").map { it.name })
+        // "gökhan" = 465426, ö 6'da
+        assertEquals(listOf("Gökhan Şahin"), Directory.search("4654").map { it.name })
+    }
+
+    @Test
+    fun `T9 araması numara aramasını bozmuyor`() {
+        Directory.replace(
+            listOf(
+                Directory.Entry("Ahmet", "+905321234567"),
+                Directory.Entry("Berk", "+905339876543")
+            )
+        )
+        // Numaranın içinde geçen dizi hâlâ eşleşmeli.
+        assertEquals(listOf("Ahmet"), Directory.search("1234").map { it.name })
+        // 2 ile başlayan isim yok ama 2 rakamı numarada geçiyor; ikisi de dönebilir.
+        assertTrue(Directory.search("987").any { it.name == "Berk" })
+    }
+
+    @Test
     fun `rehber yenilenince eski kayıtlar siliniyor`() {
         Directory.replace(listOf(Directory.Entry("Ayşe", "+905321234567")))
         Directory.replace(listOf(Directory.Entry("Ahmet", "+905339876543")))
