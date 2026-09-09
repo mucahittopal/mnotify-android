@@ -27,8 +27,12 @@ import javax.crypto.spec.SecretKeySpec
 
 const val DEFAULT_PORT = 8765
 
-/** Protokol sürümü. İki taraf eşit değilse el sıkışma reddedilir. */
-const val PROTO = 1
+/**
+      * Protokol sürümü. İki taraf eşit değilse el sıkışma reddedilir.
+      *
+      * 2: kuyruk oynatmasında gönderilen olaylar "replay" ile işaretleniyor.
+      */
+const val PROTO = 2
 
 /**
  * RFCOMM servis kaydının UUID'si. Sabit ve bu uygulamaya özel; istemci eşleşmiş
@@ -348,7 +352,7 @@ object Notif {
 
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
-                nm.createNotificationChannel(
+        nm.createNotificationChannel(
             NotificationChannel(BG, "Servis", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Bağlantıyı ayakta tutan kalıcı bildirim"
                 setShowBadge(false)

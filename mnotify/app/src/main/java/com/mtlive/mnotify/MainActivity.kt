@@ -265,7 +265,7 @@ private fun Field(
     label: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    numeric: Boolean = false
+    keyboard: KeyboardType = KeyboardType.Text
 ) {
     OutlinedTextField(
         value = value,
@@ -280,13 +280,24 @@ private fun Field(
                 Icon(Icons.Default.Close, "Temizle")
             }
         },
-        keyboardOptions = KeyboardOptions(
-            // Numara alanlarında tuş takımı açılsın; çağrı için aranan şey numara.
-            keyboardType = if (numeric) KeyboardType.Phone else KeyboardType.Text,
-            imeAction = ImeAction.Done
-        )
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done)
     )
 }
+
+/** İki listenin de kullandığı boş durum metni. */
+@Composable
+private fun ColumnScope.EmptyHint(text: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(
+            text,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyLarge
+        )
+    }
+}
+
+/** Yüzen düğmenin son satırı örtmemesi için listelerin alt boşluğu. */
+private val listBottom = PaddingValues(bottom = 88.dp)
 
 /** İsmin baş harfiyle daire. Rehber fotoğrafı istemciye gelmiyor. */
 @Composable
@@ -528,15 +539,23 @@ fun ClientScreen(onRoleReset: () -> Unit) {
     var open by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
+    var status by remember { mutableStateOf(ClientService.statusLine()) }
 
     DisposableEffect(Unit) {
         ClientService.onEvent = { o ->
             main.post {
                 when (o.optString("t")) {
                     "_state" -> ok = o.optBoolean("ok")
-                    "call" -> call = if (o.optString("state") == "IDLE") null else o
+                    // Nabız 20 saniyede bir geliyor ama yalnızca durum metnini
+                    // değiştiriyor; listeleri boşuna yeniden hesaplatmasın.
+                    "status" -> status = ClientService.statusLine()
+                    "call" -> {
+                        call = if (o.optString("state") == "IDLE") null else o
+                        tick++
+                    }
+
+                    else -> tick++
                 }
-                tick++
             }
         }
         onDispose { ClientService.onEvent = null }
@@ -567,7 +586,6 @@ fun ClientScreen(onRoleReset: () -> Unit) {
         }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 12.dp)) {
-            val status = ClientService.statusLine()
             StatusStrip(
                 ok = ok,
                 detail = when {
@@ -618,9 +636,7 @@ private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                c.optString("name").ifBlank {
-                    c.optString("number").ifBlank { "Bilinmeyen" }
-                },
+                displayName(c.optString("name"), c.optString("number")),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold
             )
@@ -653,21 +669,11 @@ private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
 @Composable
 private fun ColumnScope.ChatList(chats: List<Chats.Chat>, onOpen: (String) -> Unit) {
     if (chats.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                "Henüz mesaj yok.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyLarge
-            )
-        }
+        EmptyHint("Henüz mesaj yok.")
         return
     }
 
-    // Alt boşluk olmadan yüzen düğme son konuşmanın üstüne biniyordu.
-    LazyColumn(
-        Modifier.weight(1f),
-        contentPadding = PaddingValues(bottom = 88.dp)
-    ) {
+    LazyColumn(Modifier.weight(1f), contentPadding = listBottom) {
         items(chats, key = { Chats.key(it.addr) }) { chat ->
             ListItem(
                 leadingContent = { Avatar(chat.title) },
@@ -706,18 +712,14 @@ private fun ColumnScope.ChatList(chats: List<Chats.Chat>, onOpen: (String) -> Un
 @Composable
 private fun ColumnScope.CallList(calls: List<Calls.Entry>, onOpen: (String) -> Unit) {
     if (calls.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                "Henüz çağrı yok.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyLarge
-            )
-        }
+        EmptyHint("Henüz çağrı yok.")
         return
     }
 
-    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 88.dp)) {
-        items(calls) { e ->
+    // key olmadan liste kimliği her tazelemede değişiyor ve görünen satırların
+    // tamamı yeniden besteleniyordu.
+    LazyColumn(Modifier.weight(1f), contentPadding = listBottom) {
+        items(calls, key = { it.ts }) { e ->
             val missed = e.kind == Calls.Kind.CEVAPSIZ
             ListItem(
                 leadingContent = { Avatar(e.title) },
@@ -773,7 +775,8 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, onSent: () ->
             to, { to = it }, "Numara ya da tuşlarla isim",
             Modifier.fillMaxWidth(),
             icon = Icons.Default.Call,
-            numeric = true
+            // Çağrı için aranan şey numara; isim T9 ile aynı tuşlardan bulunuyor.
+            keyboard = KeyboardType.Phone
         )
         // Tuş takımı açıkken harf yazılamıyor; isim T9 ile aranıyor (Directory)
         // ve sorgu boşken rehberin tamamı listeleniyor.
@@ -966,12 +969,10 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                         FilledTonalButton({
                             val other = if (role == "server") "client" else "server"
                             stop(ctx, role)
+                            wipe(ctx)
                             Prefs.setRole(ctx, other)
                             // İstemciye geçerken anahtar sunucununkiyle eşleşmeli.
-                            if (other == "client") Prefs.setKey(ctx, "")
-                            Prefs.setSeq(ctx, 0)
-                            Chats.clear()
-                            Directory.clear()
+                            if (other != "client") Prefs.setKey(ctx, key)
                             (ctx as? Activity)?.recreate()
                         }, Modifier.fillMaxWidth()) {
                             Text(if (role == "server") "İstemciye geç" else "Sunucuya geç")
@@ -984,14 +985,16 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                 Section("Bağlantı")
                 Field(
                     host, { host = it }, "Sunucu IP (boş = otomatik)",
-                    Modifier.fillMaxWidth(), numeric = true
+                    Modifier.fillMaxWidth(),
+                    // Telefon tuş takımında nokta yok, IP yazılamıyordu.
+                    keyboard = KeyboardType.Decimal
                 )
             }
 
             item {
                 Field(
                     port, { port = it.filter(Char::isDigit) }, "Port",
-                    Modifier.fillMaxWidth(), numeric = true
+                    Modifier.fillMaxWidth(), keyboard = KeyboardType.Number
                 )
             }
 
@@ -999,7 +1002,7 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                 item {
                     Field(
                         days, { days = it.filter(Char::isDigit) }, "Geçmiş (gün)",
-                        Modifier.fillMaxWidth(), numeric = true
+                        Modifier.fillMaxWidth(), keyboard = KeyboardType.Number
                     )
                 }
                 item {
@@ -1061,16 +1064,26 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                 )
                 OutlinedButton({
                     stop(ctx, role)
+                    wipe(ctx)
                     Prefs.setRole(ctx, "")
-                    Prefs.setKey(ctx, "")
-                    Prefs.setSeq(ctx, 0)
-                    Chats.clear()
-                    Directory.clear()
                     onRoleReset()
                 }, Modifier.fillMaxWidth().padding(bottom = 24.dp)) { Text("Rolü sıfırla") }
             }
         }
     }
+}
+
+/**
+ * Eşleşmeye bağlı her şeyi siler. Tek yerde toplanmasının sebebi: rol
+ * değiştirme ve rolü sıfırlama akışları bu diziyi kopyalıyordu ve çağrı
+ * geçmişi ikisinde de silinmeden kalmıştı.
+ */
+private fun wipe(ctx: Context) {
+    Prefs.setKey(ctx, "")
+    Prefs.setSeq(ctx, 0)
+    Chats.clear()
+    Calls.clear()
+    Directory.clear()
 }
 
 private fun stop(ctx: Context, role: String) {
@@ -1098,16 +1111,33 @@ private fun clock(ts: Long): String = if (ts <= 0) "" else hhmm.format(Date(ts))
  */
 private fun stamp(ts: Long): String {
     if (ts <= 0) return ""
-    val now = Calendar.getInstance()
-    val then = Calendar.getInstance().apply { timeInMillis = ts }
 
-    val sameYear = now.get(Calendar.YEAR) == then.get(Calendar.YEAR)
-    val dayDiff = if (sameYear) now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) else 999
+    // Calendar.getInstance() her çağrıda zaman dilimi ve yerel ayar klonluyor;
+    // 200 satırlık bir listede satır başına iki tane kurmak pahalı. Günün
+    // sınırları bir kez hesaplanıp gün değişene kadar saklanıyor.
+    val now = System.currentTimeMillis()
+    if (now < dayStart || now >= dayStart + 86_400_000L) refreshDay(now)
 
     return when {
-        sameYear && dayDiff == 0 -> hhmm.format(Date(ts))
-        sameYear && dayDiff == 1 -> "Dün"
-        sameYear -> dayMonth.format(Date(ts))
+        ts >= dayStart -> hhmm.format(Date(ts))
+        ts >= dayStart - 86_400_000L -> "Dün"
+        ts >= yearStart -> dayMonth.format(Date(ts))
         else -> dayMonthYear.format(Date(ts))
     }
+}
+
+private var dayStart = 0L
+private var yearStart = 0L
+
+private fun refreshDay(now: Long) {
+    val c = Calendar.getInstance().apply {
+        timeInMillis = now
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    dayStart = c.timeInMillis
+    c.set(Calendar.DAY_OF_YEAR, 1)
+    yearStart = c.timeInMillis
 }

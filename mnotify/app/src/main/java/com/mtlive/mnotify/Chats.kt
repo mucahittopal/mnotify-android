@@ -12,6 +12,10 @@ import java.util.Locale
  * kurulunca gelen backlog. Aynı mesaj iki kaynaktan da gelebildiği için
  * [add] tekrarı eler.
  */
+/** İsim yoksa numaraya, o da yoksa "Bilinmeyen"e düşer. */
+fun displayName(name: String, number: String): String =
+    name.ifBlank { number.ifBlank { "Bilinmeyen" } }
+
 object Chats {
 
     data class Line(val body: String, val out: Boolean, val ts: Long)
@@ -20,7 +24,7 @@ object Chats {
         var name: String = ""
         val lines = mutableListOf<Line>()
 
-        val title: String get() = name.ifBlank { addr.ifBlank { "Bilinmeyen" } }
+        val title: String get() = displayName(name, addr)
         val last: Line? get() = lines.lastOrNull()
     }
 
@@ -109,15 +113,22 @@ object Directory {
     // Türkçe sıralama: ç c'den, ş s'den, ı i'den sonra gelmeli.
     private val tr: Collator = Collator.getInstance(Locale("tr", "TR"))
 
-    @Synchronized
     fun replace(list: List<Entry>) {
-        byKey.clear()
+        // Sıralama ve ön hesap 1500 kayıtta yüzlerce ms sürebiliyor; kilit
+        // altında yapılırsa arayüzdeki arama o süre boyunca donuyor. Yeni
+        // tablo kilit dışında kurulup içeride yalnızca yerine takılıyor.
+        val map = LinkedHashMap<String, Entry>()
         // Aynı kişinin birden fazla numarası ayrı kayıt; anahtar numaraya göre.
-        list.forEach { byKey[Chats.key(it.number)] = it }
-
-        rows = byKey.values
+        list.forEach { map[Chats.key(it.number)] = it }
+        val built = map.values
             .sortedWith { a, b -> tr.compare(a.name, b.name) }
             .map { Row(it, fold(it.name), it.number.filter(Char::isDigit), t9Words(it.name)) }
+
+        synchronized(this) {
+            byKey.clear()
+            byKey.putAll(map)
+            rows = built
+        }
     }
 
     @Synchronized
@@ -189,15 +200,21 @@ object Directory {
 
         val needle = fold(t)
         val digits = t.filter(Char::isDigit)
+        // Alan tuş takımı açtığı için sorgu çoğunlukla salt rakam; katlanmış
+        // isimde rakam bulunmadığından o taramayı hiç yapmamak gerekiyor.
+        val hasLetter = needle.any { !it.isDigit() }
 
-        return rows.filter { r ->
-            r.folded.contains(needle) ||
-                    (digits.isNotEmpty() && (
-                            r.digits.contains(digits) ||
-                                    // T9: kelimelerden biri girilen tuşlarla başlıyorsa.
-                                    r.t9.any { it.startsWith(digits) }
-                            ))
-        }.take(50).map { it.entry }
+        return rows.asSequence()
+            .filter { r ->
+                (digits.isNotEmpty() && (
+                        r.digits.contains(digits) ||
+                                // T9: kelimelerden biri girilen tuşlarla başlıyorsa.
+                                r.t9.any { it.startsWith(digits) }
+                        )) || (hasLetter && r.folded.contains(needle))
+            }
+            .take(50)
+            .map { it.entry }
+            .toList()
     }
 
     @Synchronized
@@ -223,17 +240,18 @@ object Calls {
     enum class Kind { GELEN, CEVAPSIZ, GIDEN }
 
     data class Entry(val number: String, val name: String, val ts: Long, val kind: Kind) {
-        val title: String get() = name.ifBlank { number.ifBlank { "Bilinmeyen" } }
+        val title: String get() = displayName(name, number)
+    }
+
+    /** Süren çağrı. Bitince (IDLE) sonuçlandırılıp listeye yazılıyor. */
+    private class Open(val kind: Kind, val ts: Long) {
+        var number = ""
+        var name = ""
+        var answered = false
     }
 
     private val list = mutableListOf<Entry>()
-
-    // Süren çağrının durumu: bitince (IDLE) sonuçlandırılıp listeye yazılıyor.
-    private var openKind: Kind? = null
-    private var openNumber = ""
-    private var openName = ""
-    private var openTs = 0L
-    private var answered = false
+    private var open: Open? = null
 
     /**
      * Sunucudan gelen çağrı durumlarını yürütür. Sonuçlanan çağrıyı döner,
@@ -241,41 +259,40 @@ object Calls {
      */
     @Synchronized
     fun onState(state: String, number: String, name: String, ts: Long): Entry? {
+        val o = open
         when (state) {
             "RINGING", "DIALING" -> {
-                if (openKind == null) {
-                    openKind = if (state == "DIALING") Kind.GIDEN else Kind.GELEN
-                    openTs = ts
-                    answered = false
-                }
+                val cur = o ?: Open(
+                    if (state == "DIALING") Kind.GIDEN else Kind.GELEN, ts
+                ).also { open = it }
                 // Numarasız kopya önce gelebiliyor; dolusunu kaçırma.
-                if (number.isNotBlank()) openNumber = number
-                if (name.isNotBlank()) openName = name
+                if (number.isNotBlank()) cur.number = number
+                if (name.isNotBlank()) cur.name = name
             }
 
             "OFFHOOK" -> {
-                answered = true
-                if (number.isNotBlank()) openNumber = number
-                if (name.isNotBlank()) openName = name
+                val cur = o ?: return null
+                cur.answered = true
+                if (number.isNotBlank()) cur.number = number
+                if (name.isNotBlank()) cur.name = name
             }
 
             "IDLE" -> {
-                val k = openKind ?: return null
-                val kind = when {
-                    k == Kind.GIDEN -> Kind.GIDEN
-                    answered -> Kind.GELEN
-                    else -> Kind.CEVAPSIZ
-                }
-                val e = Entry(openNumber, openName.ifBlank { Directory.name(openNumber) }, openTs, kind)
-                openKind = null
-                openNumber = ""
-                openName = ""
-                answered = false
+                val cur = o ?: return null
+                open = null
 
-                // Aynı çağrı iki kez sonuçlanmasın (IDLE de çift geliyor).
-                if (list.any { it.ts == e.ts && it.kind == e.kind }) return null
-                list.add(e)
-                list.sortByDescending { it.ts }
+                // Cevaplanmamış gelen çağrı cevapsızdır; gidende cevaplanma bunu değiştirmez.
+                val kind = if (cur.kind == Kind.GELEN && !cur.answered) Kind.CEVAPSIZ else cur.kind
+                val e = Entry(
+                    cur.number,
+                    cur.name.ifBlank { Directory.name(cur.number) },
+                    cur.ts,
+                    kind
+                )
+
+                // Liste zaten yeniden eskiye sıralı; yerini bulup araya ekliyoruz.
+                val at = list.indexOfFirst { it.ts <= e.ts }
+                list.add(if (at < 0) list.size else at, e)
                 if (list.size > 200) list.subList(200, list.size).clear()
                 return e
             }
@@ -292,9 +309,6 @@ object Calls {
     @Synchronized
     fun clear() {
         list.clear()
-        openKind = null
-        openNumber = ""
-        openName = ""
-        answered = false
+        open = null
     }
 }

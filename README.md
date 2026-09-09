@@ -267,8 +267,8 @@ Bağlantı kurulur kurulmaz sunucu bir nonce yollar, istemci bunu paylaşılan
 anahtarla HMAC-SHA256 ile imzalar. **Anahtarın kendisi ağdan geçmez.**
 
 ```json
-S→C  {"t":"hello", "v":1, "nonce":"<base64 18 bayt>"}
-C→S  {"t":"auth",  "v":1, "name":"SM-S921B", "mac":"<base64 HMAC-SHA256(anahtar, nonce)>"}
+S→C  {"t":"hello", "v":2, "nonce":"<base64 18 bayt>"}
+C→S  {"t":"auth",  "v":2, "name":"SM-S921B", "mac":"<base64 HMAC-SHA256(anahtar, nonce)>"}
 S→C  {"t":"ready", "seq":142}
 ```
 
@@ -339,6 +339,12 @@ izin yoksa veya SIM takılı değilse `-1` gelir ve istemci alanı gizler.
 
 Sunucu ayrıca `_mnotify._tcp` mDNS servisini ilan eder; aynı ağdaki istemci
 adres tahmin etmeden onu bulabilir.
+
+Kuyruk oynatmasında gönderilen olaylar `"replay": true` taşır. İstemci canlı
+bir çağrıyı saatler öncesinin kaydından ancak böyle ayırt edebiliyor: önceden
+bu ayrım olayın zaman damgasıyla tahmin ediliyordu ve iki telefon arasındaki
+bir dakikalık saat farkı bile hayalet zil çaldırmaya ya da gerçek bildirimi
+yutmaya yetiyordu.
 
 `resume` bağlı olunmayan sürede biriken olayları kaldığı yerden ister,
 `sync` ise sunucunun SMS veritabanından geçmişi çeker. İkisi farklı kaynak.

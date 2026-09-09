@@ -25,11 +25,35 @@ class SmsReceiver : BroadcastReceiver() {
 }
 
 class CallReceiver : BroadcastReceiver() {
+
+    /**
+     * Android aynı çağrı durumunu iki kez yayınlıyor ve biri numarasız geliyor.
+     * Eleme burada, kusurun doğduğu yerde yapılıyor: aksi halde kopya günlüğe
+     * yazılıp her istemciye gidiyor ve her tüketici ayıklamayı baştan yazmak
+     * zorunda kalıyordu.
+     *
+     * Durum sınıf düzeyinde, çünkü manifest'ten kayıtlı alıcı her yayında
+     * yeniden yaratılıyor.
+     */
+    companion object {
+        private var lastState = ""
+        private var lastNum = ""
+        private var lastAt = 0L
+    }
+
     override fun onReceive(c: Context, i: Intent) {
         if (i.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
         val st = i.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         @Suppress("DEPRECATION")
         val num = i.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: ""
+
+        val now = System.currentTimeMillis()
+        val dup = st == lastState && (num.isBlank() || num == lastNum) && now - lastAt < 3000
+        lastState = st
+        lastAt = now
+        if (num.isNotBlank()) lastNum = num
+        if (dup) return
+
         Bus.push(
             c,
             msg(

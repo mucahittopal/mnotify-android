@@ -13,7 +13,6 @@ import org.json.JSONObject
 import java.io.PrintWriter
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.Collections
 import kotlin.concurrent.thread
 
 /**
@@ -51,7 +50,6 @@ class ClientService : Service() {
             return parts.joinToString(" - ")
         }
 
-        val log = Collections.synchronizedList(mutableListOf<JSONObject>())
         var onEvent: ((JSONObject) -> Unit)? = null
 
         /**
@@ -81,10 +79,6 @@ class ClientService : Service() {
     private var btFails = 0
     private var btSkipUntil = 0L
 
-    // Çift gelen PHONE_STATE yayınlarını elemek için son çağrı durumu.
-    private var lastCallState = ""
-    private var lastCallWho = ""
-    private var lastCallAt = 0L
 
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
@@ -376,6 +370,12 @@ class ClientService : Service() {
         // Günlükten gelen her olayın sıra numarası var; nerede kaldığımızı buradan biliyoruz.
         o.optLong("seq").takeIf { it > 0 }?.let { Prefs.setSeq(this, it) }
 
+        // Sunucu kuyruk oynatmasında bunu işaretliyor. Önceden canlı/eski ayrımı
+        // olayın zaman damgasıyla tahmin ediliyordu; iki telefon arasındaki bir
+        // dakikalık saat farkı bile hayalet zil çaldırmaya ya da gerçek bildirimi
+        // yutmaya yetiyordu.
+        val replay = o.optBoolean("replay")
+
         when (o.optString("t")) {
             // ping eski sürümlerden gelebilir; status onun yerini aldı.
             "ping" -> return
@@ -386,14 +386,13 @@ class ClientService : Service() {
             }
 
             "sms_in" -> {
-                val ts = o.optLong("ts")
                 val chat = Chats.add(
                     o.optString("from"), o.optString("name"),
-                    o.optString("body"), false, ts
+                    o.optString("body"), false, o.optLong("ts")
                 )
-                // İlk eşleşmede resume kuyruğu baştan oynatıyor; günler önceki
-                // mesajlar için bildirim yağmuru olmasın diye eskiler sessiz.
-                if (System.currentTimeMillis() - ts < 10 * 60_000L) Notif.chat(this, chat)
+                // Kuyruk oynatmasında günler öncesinin mesajları için bildirim
+                // yağmuru olmasın diye yalnızca canlı olaylar bildirim açıyor.
+                if (!replay) Notif.chat(this, chat)
             }
 
             // Kendi gönderdiğimizin sunucudan dönen kopyası. Bildirim açmayız.
@@ -424,47 +423,30 @@ class ClientService : Service() {
                 Chats.refreshNames()
             }
 
-            "error" -> {
-                log.add(o)
-                Notif.alert(this, "MNotify hatası", o.optString("detail"))
-            }
-            "call" -> {
-                val ts = o.optLong("ts")
-                val state = o.optString("state")
-                val number = o.optString("number")
-                val name = o.optString("name")
-                val who = name.ifBlank { number.ifBlank { "" } }
-
-                // Geçmiş her durumda işlenir - kuyruk oynatılırken de çağrı
-                // kaydı oluşsun. Cevapsız çağrı bildirimi yalnızca taze olanda.
-                Calls.onState(state, number, name, ts)?.let { done ->
-                    if (done.kind == Calls.Kind.CEVAPSIZ &&
-                        System.currentTimeMillis() - done.ts < 60_000L
-                    ) Notif.missedCall(this, done)
-                }
-
-                // Kuyruk oynatılırken saatler öncesinin RINGING'i hayalet zil
-                // çaldırıyor, ardından gelen IDLE de o an süren gerçek bir
-                // çağrının bildirimini kapatıyordu. Eski çağrılar atlanır.
-                if (System.currentTimeMillis() - ts > 60_000L) return
-
-                // Android PHONE_STATE'i aynı durum için iki kez yayınlıyor ve
-                // biri numarasız geliyor. Numarasız kopyayı, hemen öncesinde
-                // numaralısını gördüysek yok sayıyoruz.
-                val dup = state == lastCallState &&
-                        (who.isBlank() || who == lastCallWho) &&
-                        System.currentTimeMillis() - lastCallAt < 3000
-                lastCallState = state
-                lastCallAt = System.currentTimeMillis()
-                if (who.isNotBlank()) lastCallWho = who
-
-                if (!dup) {
-                    if (state == "IDLE") Notif.clearCall(this)
-                    else Notif.call(this, who.ifBlank { lastCallWho.ifBlank { "Bilinmeyen" } }, state)
-                }
-            }
+            "error" -> Notif.alert(this, "MNotify hatası", o.optString("detail"))
+            "call" -> onCall(o, replay)
         }
         onEvent?.invoke(o)
+    }
+
+    /**
+     * Çağrı geçmişi her durumda işlenir - kuyruk oynatılırken de kayıt oluşsun.
+     * Zil ve bildirim ise yalnızca canlı olaylarda: eski bir RINGING hayalet
+     * zil çaldırır, ardından gelen IDLE de o an süren gerçek bir çağrının
+     * bildirimini kapatırdı.
+     */
+    private fun onCall(o: JSONObject, replay: Boolean) {
+        val state = o.optString("state")
+        val number = o.optString("number")
+        val name = o.optString("name")
+
+        Calls.onState(state, number, name, o.optLong("ts"))?.let { done ->
+            if (!replay && done.kind == Calls.Kind.CEVAPSIZ) Notif.missedCall(this, done)
+        }
+
+        if (replay) return
+        if (state == "IDLE") Notif.clearCall(this)
+        else Notif.call(this, displayName(name, number), state)
     }
 
     override fun onDestroy() {

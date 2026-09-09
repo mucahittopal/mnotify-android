@@ -180,8 +180,12 @@ class ServerService : Service() {
                 "call_dial" -> dial(o.getString("number"))
 
                 // İstemci bağlı değilken biriken olayları kaldığı yerden ister.
+                // Olaylar "replay" ile işaretleniyor: istemci canlı bir çağrı
+                // ile saatler öncesinin kaydını ancak böyle ayırt edebiliyor.
+                // Journal.since her çağrıda taze nesne ürettiği için bu
+                // işaret canlı yayını etkilemiyor.
                 "resume" -> Journal.since(o.optLong("since", 0))
-                    .forEach { peer.write(it.toString()) }
+                    .forEach { peer.write(it.put("replay", true).toString()) }
 
                 // SMS veritabanından geçmiş. Sadece isteyen istemciye döner.
                 "sync" -> peer.write(
