@@ -1,0 +1,541 @@
+package com.mtlive.mnotify
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.provider.ContactsContract
+import android.telephony.SmsManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
+import org.json.JSONObject
+import java.io.File
+import java.io.PrintWriter
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.Collections
+import java.util.UUID
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+const val DEFAULT_PORT = 8765
+
+/** Protokol sürümü. İki taraf eşit değilse el sıkışma reddedilir. */
+const val PROTO = 1
+
+/**
+ * RFCOMM servis kaydının UUID'si. Sabit ve bu uygulamaya özel; istemci eşleşmiş
+ * cihazlarda bu UUID'yi arayarak sunucuyu buluyor.
+ */
+val MNOTIFY_UUID: UUID = UUID.fromString("f47b8d20-7c3a-4e6f-9b21-5a0c1d3e8f42")
+
+fun msg(t: String, vararg kv: Pair<String, Any?>): JSONObject {
+    val o = JSONObject().put("t", t).put("ts", System.currentTimeMillis())
+    kv.forEach { o.put(it.first, it.second) }
+    return o
+}
+
+object Prefs {
+    private fun p(c: Context) = c.getSharedPreferences("mnotify", Context.MODE_PRIVATE)
+
+    fun role(c: Context): String = p(c).getString("role", "") ?: ""
+    fun setRole(c: Context, r: String) = p(c).edit().putString("role", r).apply()
+
+    fun host(c: Context): String = p(c).getString("host", "") ?: ""
+    fun setHost(c: Context, h: String) = p(c).edit().putString("host", h).apply()
+
+    fun port(c: Context): Int = p(c).getInt("port", DEFAULT_PORT)
+    fun setPort(c: Context, v: Int) = p(c).edit().putInt("port", v).apply()
+
+    fun key(c: Context): String = p(c).getString("key", "") ?: ""
+
+    /**
+     * Anahtar diske hemen yazılıyor (apply değil commit). apply asenkron
+     * yazıyor; süreç arada ölürse anahtar kaybolur ve sunucu bir sonraki
+     * açılışta yenisini üretir - eşleşme sessizce bozulur.
+     */
+    fun setKey(c: Context, k: String) {
+        p(c).edit().putString("key", Auth.normalize(k)).commit()
+    }
+
+    /**
+     * Sunucu tarafı: anahtar yoksa üret.
+     *
+     * Yalnızca ServerService.onCreate çağırır. Arayüz anahtarı üretmez, sadece
+     * okur; iki ayrı yerin üretebilmesi anahtarın beklenmedik anda değişmesine
+     * açık kapı bırakıyordu.
+     */
+    @Synchronized
+    fun orCreateKey(c: Context): String {
+        val k = key(c)
+        if (k.isNotBlank()) return k
+        val fresh = Auth.newKey()
+        setKey(c, fresh)
+        return fresh
+    }
+
+    /** İstemci tarafı: sunucudan alınan son olayın sıra numarası. */
+    fun seq(c: Context): Long = p(c).getLong("seq", 0)
+    fun setSeq(c: Context, v: Long) = p(c).edit().putLong("seq", v).apply()
+
+    fun historyDays(c: Context): Int = p(c).getInt("days", 3)
+    fun setHistoryDays(c: Context, v: Int) = p(c).edit().putInt("days", v).apply()
+
+    /** Bluetooth RFCOMM taşıyıcısı kullanılsın mı. */
+    fun bluetooth(c: Context): Boolean = p(c).getBoolean("bt", true)
+    fun setBluetooth(c: Context, v: Boolean) = p(c).edit().putBoolean("bt", v).apply()
+
+    /**
+     * Bluetooth önce denensin mi. Radyo olarak en az tüketen yol o, ama menzil
+     * kısa ve bant genişliği düşük; kapatılırsa WiFi öne geçer.
+     */
+    fun btFirst(c: Context): Boolean = p(c).getBoolean("btfirst", true)
+    fun setBtFirst(c: Context, v: Boolean) = p(c).edit().putBoolean("btfirst", v).apply()
+
+    /**
+     * mDNS ile bulunan sunucu adresi. Elle girilen [host] önceliklidir; bu
+     * yalnızca sunucunun IP'si değiştiğinde kendini onaran yedek.
+     */
+    fun found(c: Context): String = p(c).getString("found", "") ?: ""
+    fun setFound(c: Context, v: String) = p(c).edit().putString("found", v).apply()
+
+    /**
+     * En son başarıyla bağlanılan Bluetooth cihazının adresi. Eşleşmiş cihaz
+     * listesi uzunsa her seferinde hepsini denemek dakikalar sürüyor.
+     */
+    fun btDevice(c: Context): String = p(c).getString("btdev", "") ?: ""
+    fun setBtDevice(c: Context, v: String) = p(c).edit().putString("btdev", v).apply()
+}
+
+/**
+ * Paylaşılan anahtarla challenge-response doğrulama. Anahtarın kendisi ağdan
+ * hiç geçmez: sunucu rastgele bir nonce yollar, istemci HMAC-SHA256 ile imzalar.
+ *
+ * Bu şifreleme değil, trafik hala düz JSON. Amacı aynı ağdaki yabancı bir
+ * cihazın bağlanıp SMS göndermesini engellemek.
+ */
+object Auth {
+    private val rnd = SecureRandom()
+
+    /** Kullanıcı elle yazacağı için karıştırılmayan alfabe: I, O, 0, 1 yok. */
+    private const val ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+    fun newKey(): String = (1..8).map { ALPHA[rnd.nextInt(ALPHA.length)] }.joinToString("")
+
+    /** Boşluk ve harf büyüklüğü farkını yut. İki tarafta da aynı şekilde uygulanır. */
+    fun normalize(k: String): String = k.trim().replace(" ", "").uppercase()
+
+    // java.util.Base64 API 26'dan beri var (minSdk 29). android.util.Base64
+    // yerine bunu kullanmak Auth'u saf JVM kodu yapıyor, yani test edilebilir.
+    private val b64: Base64.Encoder = Base64.getEncoder()
+
+    fun nonce(): String = b64.encodeToString(ByteArray(18).also { rnd.nextBytes(it) })
+
+    fun mac(key: String, nonce: String): String {
+        val m = Mac.getInstance("HmacSHA256")
+        m.init(SecretKeySpec(normalize(key).toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return b64.encodeToString(m.doFinal(nonce.toByteArray(Charsets.UTF_8)))
+    }
+
+    /** Zamanlama sızıntısı olmasın diye erken çıkmayan karşılaştırma. */
+    fun equal(a: String, b: String): Boolean {
+        val x = a.toByteArray(Charsets.UTF_8)
+        val y = b.toByteArray(Charsets.UTF_8)
+        if (x.size != y.size) return false
+        var r = 0
+        for (i in x.indices) r = r or (x[i].toInt() xor y[i].toInt())
+        return r == 0
+    }
+}
+
+/**
+ * Sunucudan çıkan olayların kalıcı günlüğü. İstemci bağlı değilken gelen SMS ve
+ * çağrılar buraya yazılır, istemci bağlanınca kaldığı yerden devam eder.
+ *
+ * Her satır bir JSON nesnesi, içinde artan "seq" alanı bulunur.
+ */
+object Journal {
+    private const val KEEP = 500
+    private const val TRIM_AT = 900
+
+    private var file: File? = null
+    private var seq = 0L
+    private var count = 0
+
+    @Synchronized
+    fun ensure(c: Context) {
+        if (file != null) return
+        val f = File(c.applicationContext.filesDir, "journal.jsonl")
+        file = f
+        try {
+            val lines = if (f.exists()) f.readLines().filter { it.isNotBlank() } else emptyList()
+            count = lines.size
+            seq = lines.lastOrNull()?.let { JSONObject(it).optLong("seq", 0) } ?: 0L
+        } catch (e: Exception) {
+            count = 0
+            seq = 0L
+        }
+    }
+
+    /** Olaya sıra numarası basar ve diske yazar. Numara geri döner. */
+    @Synchronized
+    fun append(o: JSONObject): Long {
+        val f = file ?: return 0L
+        seq++
+        o.put("seq", seq)
+        try {
+            f.appendText(o.toString() + "\n")
+            // Satır sayısı bellekte tutuluyor; her olayda dosyayı baştan okumak
+            // gelen her SMS için gereksiz bir tam dosya taraması demekti.
+            count++
+            if (count > TRIM_AT) trim(f)
+        } catch (e: Exception) {
+        }
+        return seq
+    }
+
+    /** Son yazılan olayın sıra numarası. İstemci geride mi, ilerde mi anlar. */
+    @Synchronized
+    fun current(): Long = seq
+
+    /** since'ten sonraki olaylar, eskiden yeniye sıralanmış. */
+    @Synchronized
+    fun since(n: Long): List<JSONObject> = try {
+        file?.readLines().orEmpty()
+            .filter { it.isNotBlank() }
+            .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+            .filter { it.optLong("seq") > n }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    @Synchronized
+    fun clear() {
+        try {
+            file?.writeText("")
+        } catch (e: Exception) {
+        }
+        seq = 0
+        count = 0
+    }
+
+    private fun trim(f: File) {
+        try {
+            val keep = f.readLines().filter { it.isNotBlank() }.takeLast(KEEP)
+            f.writeText(keep.joinToString("\n", postfix = "\n"))
+            count = keep.size
+        } catch (e: Exception) {
+        }
+    }
+}
+
+object Bus {
+    class Peer(private val out: PrintWriter, val kind: String) {
+        @Volatile
+        var authed = false
+
+        /** El sıkışmada istemcinin bildirdiği cihaz adı. Sunucu ekranında görünür. */
+        @Volatile
+        var name = ""
+
+        /**
+         * PrintWriter IOException fırlatmaz, hatayı kendi içinde bayrakla tutar.
+         * Başarı bu yüzden checkError() ile sorulur; aksi halde kopmuş istemci
+         * listede kalır ve her olayda boşa yazılır.
+         */
+        fun write(s: String): Boolean = synchronized(out) {
+            out.println(s)
+            out.flush()
+            !out.checkError()
+        }
+    }
+
+    private val peers = Collections.synchronizedList(mutableListOf<Peer>())
+
+    fun add(p: Peer) {
+        peers.add(p)
+    }
+
+    fun remove(p: Peer) {
+        peers.remove(p)
+    }
+
+    fun authedCount(): Int = synchronized(peers) { peers.count { it.authed } }
+
+    /** Bağlı istemcilerin cihaz adları. Aynı anda birden fazla istemci olabilir. */
+    fun names(): List<String> = synchronized(peers) {
+        peers.filter { it.authed }.map { it.name.ifBlank { "istemci" } }
+    }
+
+    /** Belirli bir taşıyıcı üzerinden bağlı istemci sayısı ("wifi" / "bt"). */
+    fun countOf(kind: String): Int = synchronized(peers) {
+        peers.count { it.authed && it.kind == kind }
+    }
+
+    /**
+     * Olayı günlüğe yazar, sonra doğrulanmış istemcilere yollar.
+     * Bağlı istemci yoksa olay kaybolmaz, günlükte bekler.
+     */
+    fun push(c: Context, o: JSONObject) {
+        Journal.ensure(c)
+        Journal.append(o)
+        fanout(o.toString())
+    }
+
+    /** Günlüğe girmeyen anlık trafik: ping, backlog gibi. */
+    fun volatilePush(o: JSONObject) = fanout(o.toString())
+
+    private fun fanout(s: String) {
+        synchronized(peers) {
+            val it = peers.iterator()
+            while (it.hasNext()) {
+                val p = it.next()
+                if (!p.authed) continue
+                val ok = try {
+                    p.write(s)
+                } catch (e: Exception) {
+                    false
+                }
+                if (!ok) it.remove()
+            }
+        }
+    }
+}
+
+object Sms {
+    @Suppress("DEPRECATION")
+    fun manager(c: Context): SmsManager =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            c.getSystemService(SmsManager::class.java)
+        else SmsManager.getDefault()
+}
+
+object Contacts {
+    fun name(c: Context, num: String): String {
+        if (num.isBlank()) return ""
+        return try {
+            val u = Uri.withAppendedPath(
+                ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(num)
+            )
+            c.contentResolver.query(
+                u, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                null, null, null
+            )?.use { if (it.moveToFirst()) it.getString(0) ?: "" else "" } ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+    }
+}
+
+object Notif {
+    const val BG = "mn_bg"
+
+    // Kanal ayarları oluşturulduktan sonra değiştirilemiyor; ses veya önem
+    // değişirse kimliğin de değişmesi gerekir.
+    const val SMS_CH = "mn_sms"
+    const val CALL_CH = "mn_call"
+
+    const val ID_CALL = 50
+    const val ID_ALERT = 51
+    const val ID_MISSED = 52
+
+    fun init(c: Context) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+                nm.createNotificationChannel(
+            NotificationChannel(BG, "Servis", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "Bağlantıyı ayakta tutan kalıcı bildirim"
+                setShowBadge(false)
+            }
+        )
+
+        // Cihazın kendi bildirim sesi. Ekran kapalıyken sessiz bir bildirim
+        // görünmez olduğu için ses ve titreşim burada açıkça veriliyor.
+        nm.createNotificationChannel(
+            NotificationChannel(SMS_CH, "Mesaj", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Diğer telefona gelen SMS"
+                enableVibration(true)
+                enableLights(true)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
+        )
+
+        // Çağrı için bildirim sesi değil, cihazın zil sesi kullanılıyor.
+        nm.createNotificationChannel(
+            NotificationChannel(CALL_CH, "Çağrı", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Diğer telefona gelen çağrı"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 700, 600, 700, 600, 700)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        )
+    }
+
+    private fun pi(c: Context) = PendingIntent.getActivity(
+        c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+    )
+
+    fun ongoing(c: Context, t: String, s: String): Notification =
+        NotificationCompat.Builder(c, BG)
+            .setContentTitle(t)
+            .setContentText(s)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(pi(c))
+            .build()
+
+    fun update(c: Context, id: Int, t: String, s: String) =
+        c.getSystemService(NotificationManager::class.java).notify(id, ongoing(c, t, s))
+
+    /**
+     * Sunucudan dönen hatalar ve gönderilemeyen mesajlar için. Özellikle çağrı
+     * kontrolü üretici katmanına takıldığında kullanıcı sessiz kalmasın diye.
+     */
+    fun alert(c: Context, title: String, text: String) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            ID_ALERT,
+            NotificationCompat.Builder(c, SMS_CH)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setSmallIcon(R.drawable.ic_stat_sms)
+                .setContentIntent(pi(c))
+                .setAutoCancel(true)
+                .build()
+        )
+
+    /** Bildirim butonu -> CallActionReceiver -> sunucuya komut. */
+    private fun act(c: Context, action: String) = PendingIntent.getBroadcast(
+        c, action.hashCode(),
+        Intent(c, CallActionReceiver::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    /**
+     * Konuşma bildirimi. MessagingStyle ile son mesajlar birlikte görünür ve
+     * bildirimin içinden cevap yazılabilir (RemoteInput).
+     *
+     * Bildirim kimliği konuşma başına sabit, böylece aynı kişiden gelen ikinci
+     * mesaj yeni bir bildirim açmak yerine mevcut olanı günceller.
+     */
+    fun chat(c: Context, chat: Chats.Chat) {
+        val me = Person.Builder().setName("Ben").build()
+        val them = Person.Builder().setName(chat.title).build()
+
+        val style = NotificationCompat.MessagingStyle(me)
+        // addMessage'da person null ise mesaj kullanıcıya ait sayılır.
+        chat.lines.takeLast(8).forEach {
+            style.addMessage(it.body, it.ts, if (it.out) null else them)
+        }
+
+        val id = Chats.notifId(Chats.key(chat.addr))
+        val input = RemoteInput.Builder(ReplyReceiver.KEY).setLabel("Cevapla").build()
+
+        // RemoteInput sonucu doldurabilsin diye PendingIntent MUTABLE olmalı.
+        val reply = PendingIntent.getBroadcast(
+            c, id,
+            Intent(c, ReplyReceiver::class.java)
+                .setAction(ReplyReceiver.ACTION)
+                .putExtra(ReplyReceiver.ADDR, chat.addr),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        )
+
+        c.getSystemService(NotificationManager::class.java).notify(
+            id,
+            NotificationCompat.Builder(c, SMS_CH)
+                .setStyle(style)
+                .setSmallIcon(R.drawable.ic_stat_sms)
+                .setContentIntent(pi(c))
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .addAction(
+                    NotificationCompat.Action.Builder(
+                        R.drawable.ic_stat_sms, "Cevapla", reply
+                    )
+                        .addRemoteInput(input)
+                        .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                        .setAllowGeneratedReplies(true)
+                        .build()
+                )
+                .build()
+        )
+    }
+
+    /**
+     * Cevapsız çağrı bildirimi. Çağrı bildirimi çağrı bitince kapandığı için
+     * o anda telefona bakmayan kullanıcı çağrıdan hiç haberdar olmuyordu.
+     * Bu bildirim kalıcı: kullanıcı kapatana ya da dokunana kadar durur.
+     */
+    fun missedCall(c: Context, e: Calls.Entry) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            ID_MISSED,
+            NotificationCompat.Builder(c, CALL_CH)
+                .setContentTitle("Cevapsız çağrı")
+                .setContentText(e.title)
+                .setSmallIcon(R.drawable.ic_stat_call)
+                .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pi(c))
+                .setAutoCancel(true)
+                .setShowWhen(true)
+                .setWhen(e.ts)
+                .build()
+        )
+
+    /**
+     * Çağrı bildirimi. CallStyle kullanıldığı için sistem bunu gerçek bir çağrı
+     * gibi gösteriyor: kilit ekranında tam ekran, cihazın zil sesiyle.
+     *
+     * Ses bu telefonda yok; cevaplama ve kapatma diğer telefonda gerçekleşir.
+     */
+    fun call(c: Context, who: String, state: String) {
+        val person = Person.Builder().setName(who).setImportant(true).build()
+        val ringing = state == "RINGING"
+
+        val b = NotificationCompat.Builder(c, CALL_CH)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setOngoing(true)
+            .setContentIntent(pi(c))
+            .setStyle(
+                if (ringing) NotificationCompat.CallStyle.forIncomingCall(
+                    person, act(c, CallActionReceiver.HANGUP), act(c, CallActionReceiver.ANSWER)
+                ) else NotificationCompat.CallStyle.forOngoingCall(
+                    person, act(c, CallActionReceiver.HANGUP)
+                )
+            )
+
+        // Ekran kapalıyken uyansın diye tam ekran niyeti. İzin verilmemişse
+        // sistem bunu sessizce yüksek öncelikli bildirime düşürüyor.
+        if (ringing) b.setFullScreenIntent(pi(c), true)
+        if (state == "DIALING") b.setContentText("Aranıyor")
+
+        c.getSystemService(NotificationManager::class.java).notify(ID_CALL, b.build())
+    }
+
+    fun clearCall(c: Context) =
+        c.getSystemService(NotificationManager::class.java).cancel(ID_CALL)
+}

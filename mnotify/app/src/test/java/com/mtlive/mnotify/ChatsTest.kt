@@ -1,0 +1,179 @@
+package com.mtlive.mnotify
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class ChatsTest {
+
+    @Before
+    fun temizle() {
+        Chats.clear()
+        Directory.clear()
+    }
+
+    @Test
+    fun `aynı numaranın farklı yazımları tek konuşmaya düşer`() {
+        // Sunucu bazen +90 ile, bazen 0 ile gönderiyor.
+        assertEquals(Chats.key("+905321234567"), Chats.key("05321234567"))
+        assertEquals(Chats.key("+905321234567"), Chats.key("0532 123 45 67"))
+    }
+
+    @Test
+    fun `kısa ve numarasız adresler kendi anahtarını korur`() {
+        // Kısa kod göndericiler (TURKCELL, 3399 gibi) numaraya benzemiyor.
+        assertEquals("TURKCELL", Chats.key("TURKCELL"))
+        assertEquals("3399", Chats.key("3399"))
+    }
+
+    @Test
+    fun `iki yazım aynı konuşmada birikir`() {
+        Chats.add("+905321234567", "Ahmet", "ilk", false, 1000)
+        Chats.add("05321234567", "", "ikinci", false, 2000)
+        assertEquals(1, Chats.all().size)
+        assertEquals(2, Chats.all().first().lines.size)
+    }
+
+    @Test
+    fun `journal ve backlog aynı mesajı iki kez eklemiyor`() {
+        // resume ve sync farklı kaynaklar, aynı SMS ikisinden de gelebiliyor.
+        Chats.add("+905321234567", "Ahmet", "merhaba", false, 100_000)
+        Chats.add("+905321234567", "Ahmet", "merhaba", false, 130_000)
+        assertEquals(1, Chats.all().first().lines.size)
+    }
+
+    @Test
+    fun `zaman penceresi dışındaki aynı metin ayrı mesaj`() {
+        // Aynı metni bir saat sonra tekrar yazmak meşru.
+        Chats.add("+905321234567", "Ahmet", "tamam", false, 100_000)
+        Chats.add("+905321234567", "Ahmet", "tamam", false, 100_000 + 3_600_000)
+        assertEquals(2, Chats.all().first().lines.size)
+    }
+
+    @Test
+    fun `giden ve gelen aynı metin ayrı mesaj`() {
+        Chats.add("+905321234567", "Ahmet", "tamam", false, 100_000)
+        Chats.add("+905321234567", "Ahmet", "tamam", true, 100_000)
+        assertEquals(2, Chats.all().first().lines.size)
+    }
+
+    @Test
+    fun `mesajlar zamana göre sıralanıyor`() {
+        // backlog geçmişi tersten gönderebiliyor.
+        Chats.add("+905321234567", "", "üçüncü", false, 3000)
+        Chats.add("+905321234567", "", "birinci", false, 1000)
+        Chats.add("+905321234567", "", "ikinci", false, 2000)
+        assertEquals(
+            listOf("birinci", "ikinci", "üçüncü"),
+            Chats.all().first().lines.map { it.body }
+        )
+    }
+
+    @Test
+    fun `konuşmalar en yeni mesaja göre sıralanıyor`() {
+        Chats.add("+905321111111", "", "eski", false, 1000)
+        Chats.add("+905322222222", "", "yeni", false, 5000)
+        Chats.add("+905323333333", "", "orta", false, 3000)
+        assertEquals(
+            listOf("yeni", "orta", "eski"),
+            Chats.all().map { it.last!!.body }
+        )
+    }
+
+    @Test
+    fun `isim boştaysa rehberden çözülüyor`() {
+        // Giden mesajlarda sunucu isim göndermiyor.
+        Directory.replace(listOf(Directory.Entry("Ayşe", "+905321234567")))
+        val c = Chats.add("05321234567", "", "selam", true, 1000)
+        assertEquals("Ayşe", c.name)
+    }
+
+    @Test
+    fun `rehber sonradan gelince adsız konuşmalar doluyor`() {
+        // Rehber senkronu backlog'dan sonra tamamlanıyor.
+        Chats.add("+905321234567", "", "selam", false, 1000)
+        assertEquals("+905321234567", Chats.all().first().title)
+
+        Directory.replace(listOf(Directory.Entry("Ayşe", "+905321234567")))
+        Chats.refreshNames()
+        assertEquals("Ayşe", Chats.all().first().title)
+    }
+
+    @Test
+    fun `olaydaki isim rehberi ezmiyor ama boşluk ezilmiyor`() {
+        Directory.replace(listOf(Directory.Entry("Rehberdeki", "+905321234567")))
+        val c = Chats.add("+905321234567", "Olaydaki", "selam", false, 1000)
+        assertEquals("Olaydaki", c.name)
+
+        // Sonraki mesajda isim boş gelse bile eski isim korunmalı.
+        Chats.add("+905321234567", "", "ikinci", false, 2000)
+        assertEquals("Olaydaki", Chats.all().first().name)
+    }
+
+    @Test
+    fun `bildirim kimliği konuşma başına sabit ve servis kimlikleriyle çarpışmıyor`() {
+        val a = Chats.notifId(Chats.key("+905321234567"))
+        val b = Chats.notifId(Chats.key("05321234567"))
+        assertEquals(a, b)
+        assertTrue(a >= 1000)
+    }
+
+    @Test
+    fun `rehberde isim ve numarayla arama`() {
+        Directory.replace(
+            listOf(
+                Directory.Entry("Ayşe Kaya", "+905321234567"),
+                Directory.Entry("Ahmet Yılmaz", "+905339876543")
+            )
+        )
+        assertEquals(listOf("Ayşe Kaya"), Directory.search("ayşe").map { it.name })
+        assertEquals(listOf("Ahmet Yılmaz"), Directory.search("9876").map { it.name })
+        assertEquals(2, Directory.search("").size)
+    }
+
+    @Test
+    fun `arama aksan ve harf büyüklüğü farkını yutuyor`() {
+        Directory.replace(
+            listOf(
+                Directory.Entry("Ayşe Kaya", "+905321234567"),
+                Directory.Entry("İsmail Çetin", "+905339876543"),
+                Directory.Entry("Uğur Şahin", "+905351112233")
+            )
+        )
+        // Kullanıcı Türkçe karakter yazmadan da bulabilmeli.
+        assertEquals(listOf("Ayşe Kaya"), Directory.search("ayse").map { it.name })
+        assertEquals(listOf("Uğur Şahin"), Directory.search("ugur").map { it.name })
+        assertEquals(listOf("İsmail Çetin"), Directory.search("cetin").map { it.name })
+        // Java'nın ignoreCase'inin kaçırdığı İ/i çifti.
+        assertEquals(listOf("İsmail Çetin"), Directory.search("ismail").map { it.name })
+        assertEquals(listOf("İsmail Çetin"), Directory.search("İSMAİL").map { it.name })
+    }
+
+    @Test
+    fun `arama sonuçları Türkçe alfabeye göre sıralı`() {
+        Directory.replace(
+            listOf(
+                Directory.Entry("Zeynep", "+905321111111"),
+                Directory.Entry("Çiğdem", "+905322222222"),
+                Directory.Entry("Cem", "+905323333333"),
+                Directory.Entry("Şule", "+905324444444"),
+                Directory.Entry("Sedat", "+905325555555")
+            )
+        )
+        // Türkçe alfabede c < ç ve s < ş.
+        assertEquals(
+            listOf("Cem", "Çiğdem", "Sedat", "Şule", "Zeynep"),
+            Directory.search("").map { it.name }
+        )
+    }
+
+    @Test
+    fun `rehber yenilenince eski kayıtlar siliniyor`() {
+        Directory.replace(listOf(Directory.Entry("Ayşe", "+905321234567")))
+        Directory.replace(listOf(Directory.Entry("Ahmet", "+905339876543")))
+        assertEquals(1, Directory.size())
+        assertEquals("", Directory.name("+905321234567"))
+        assertEquals("Ahmet", Directory.name("+905339876543"))
+    }
+}

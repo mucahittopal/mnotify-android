@@ -1,4 +1,4 @@
-# Relay
+# MNotify
 
 İki Android telefon arasında SMS ve çağrı bildirimi köprüleyen kişisel kullanım uygulaması.
 SIM kartın takılı olduğu telefona gelen mesajlar ve çağrılar, aynı ağdaki ikinci telefona
@@ -222,9 +222,9 @@ tanımlanıyor ve cihazın kendi ayarları kullanılıyor:
 
 | Kanal | Önem | Ses | Kullanım |
 |---|---|---|---|
-| `relay_bg` | MIN | yok | servisi ayakta tutan kalıcı bildirim |
-| `relay_sms_v2` | HIGH | cihazın **bildirim sesi** | gelen SMS |
-| `relay_call_v2` | HIGH | cihazın **zil sesi** | gelen çağrı |
+| `mn_bg` | MIN | yok | servisi ayakta tutan kalıcı bildirim |
+| `mn_sms` | HIGH | cihazın **bildirim sesi** | gelen SMS |
+| `mn_call` | HIGH | cihazın **zil sesi** | gelen çağrı |
 
 Çağrı bildirimi `CallStyle` kullanıyor, yani sistem onu gerçek bir çağrı gibi
 gösteriyor: kilit ekranında cevapla/reddet düğmeleriyle ve `USAGE_NOTIFICATION_RINGTONE`
@@ -289,7 +289,7 @@ gösterilir. İstemci ya elle yazar ya da kodu okutur.
 Kare kodun içeriği düz metin:
 
 ```
-relay://pair?k=X9ZZ8N4S&h=192.168.1.113&p=8765
+mnotify://pair?k=X9ZZ8N4S&h=192.168.1.113&p=8765
 ```
 
 Anahtarın yanında sunucunun adresini ve portunu da taşıdığı için istemcinin ağ
@@ -334,7 +334,7 @@ izin yoksa veya SIM takılı değilse `-1` gelir ve istemci alanı gizler.
 {"t":"contacts_sync"}
 ```
 
-Sunucu ayrıca `_relay._tcp` mDNS servisini ilan eder; aynı ağdaki istemci
+Sunucu ayrıca `_mnotify._tcp` mDNS servisini ilan eder; aynı ağdaki istemci
 adres tahmin etmeden onu bulabilir.
 
 `resume` bağlı olunmayan sürede biriken olayları kaldığı yerden ister,
@@ -364,10 +364,10 @@ Gradle wrapper (8.12) repoda gömülü, ayrıca kurulum gerekmiyor.
 
 ```bash
 git clone https://github.com/mucahittopal/two-device-notif-android.git
-cd two-device-notif-android/relay
+cd two-device-notif-android/mnotify
 ```
 
-Android Studio ile: **Open** → `relay` klasörünü seç → Sync → **Build > Build APK(s)**
+Android Studio ile: **Open** → `mnotify` klasörünü seç → Sync → **Build > Build APK(s)**
 
 Komut satırı ile:
 
@@ -418,7 +418,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Ekranda 8 karakterlik bir **eşleşme anahtarı** görünecek; bunu not al.
 
 ```bash
-PKG=com.mtlive.relay
+PKG=com.mtlive.mnotify
 for P in RECEIVE_SMS READ_SMS SEND_SMS READ_PHONE_STATE READ_CALL_LOG \n         READ_CONTACTS ANSWER_PHONE_CALLS CALL_PHONE; do
   adb shell pm grant $PKG android.permission.$P
 done
@@ -435,7 +435,7 @@ tara (ya da anahtarı elle yaz). Anahtar tutmazsa sunucu bağlantıyı kapatır 
 istemci "Anahtar hatali" yazar.
 
 ```bash
-PKG=com.mtlive.relay
+PKG=com.mtlive.mnotify
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
 adb shell dumpsys deviceidle whitelist +$PKG
 adb shell cmd appops set $PKG RUN_ANY_IN_BACKGROUND allow
@@ -444,7 +444,7 @@ adb shell cmd appops set $PKG RUN_ANY_IN_BACKGROUND allow
 Rolü sıfırlamak için uygulama verisini temizle:
 
 ```bash
-adb shell pm clear com.mtlive.relay
+adb shell pm clear com.mtlive.mnotify
 ```
 
 ## İzinler
@@ -483,7 +483,7 @@ ayakta kalması için izinler kadar önemli. Kullanıcı reddederse uygulama yin
 - **Çağrı sesi aktarılmıyor.** Gerekçe yukarıda.
 - **Giden mesaj sistem veritabanına yazılmıyor.** `Telephony.Sms.Sent` tablosuna
   insert için varsayılan SMS uygulaması olmak gerekiyor. Gönderilen mesaj
-  yalnızca relay arayüzünde görünür, eski telefonun kendi mesaj uygulamasında
+  yalnızca MNotify arayüzünde görünür, eski telefonun kendi mesaj uygulamasında
   görünmez.
 - **MMS desteklenmiyor.** Sadece metin SMS.
 - **Ekran kapalıyken bildirim gecikebilir.** Bağlantı sessizce ölürse fark
@@ -562,13 +562,13 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 ```
 .
 ├── README.md
-└── relay/                          Android projesi (Studio bunu açar)
+└── mnotify/                          Android projesi (Studio bunu açar)
     ├── app/
     │   ├── build.gradle.kts
     │   ├── proguard-rules.pro
     │   └── src/main/
     │       ├── AndroidManifest.xml
-    │       ├── java/com/mtlive/relay/
+    │       ├── java/com/mtlive/mnotify/
     │       │   ├── Core.kt          Prefs, Auth, Journal, Bus, Notif
     │       │   ├── Chats.kt         istemcide konuşma, çağrı ve rehber deposu
     │       │   ├── Link.kt          taşıyıcı soyutlaması (TCP / Bluetooth)
