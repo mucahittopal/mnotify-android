@@ -243,8 +243,13 @@ tanımlanıyor ve cihazın kendi ayarları kullanılıyor:
 | `mn_call` | HIGH | cihazın **zil sesi** | çalan çağrı |
 | `mn_call_on` | LOW | yok | süren çağrı |
 
-Çağrı cevaplandığında bildirim sessiz kanala geçer, yoksa güncelleme zili
-yeniden çaldırıyordu. `setOnlyAlertOnce` ile aynı bildirimin tazelenmesi de
+Çalan çağrı ve süren çağrı **ayrı bildirim kimlikleri** kullanıyor. Önce
+aynı kimlik sessiz kanala güncelleniyordu; Samsung'da bu, çalmakta olan zili
+kesmiyor ve görüşme boyunca zil çalmaya devam ediyordu. Çağrı cevaplanınca
+(OFFHOOK) zil bildirimi iptal ediliyor — ses ancak böyle kesiliyor — ve süren
+çağrı sessiz kanalda yeni bildirim olarak açılıyor. Yanıtla'ya basıldığı anda
+da aynı şey yapılıyor ("Bağlanıyor"); sunucudan OFFHOOK gelmesini beklemek bir
+iki saniye daha zil demekti. `setOnlyAlertOnce` ile aynı bildirimin tazelenmesi
 uyarı üretmiyor.
 
 Çağrı bildirimi `CallStyle` kullanıyor, yani sistem onu gerçek bir çağrı gibi

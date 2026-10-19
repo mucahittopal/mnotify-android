@@ -710,6 +710,7 @@ private fun tetherIntents() = arrayOf(
 
 @Composable
 private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
+    val ctx = LocalContext.current
     val ringing = c.optString("state") == "RINGING"
     ElevatedCard(
         Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -740,7 +741,7 @@ private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
             )
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (ringing) Button({ ClientService.send(msg("call_answer")) }) {
+                if (ringing) Button({ ClientService.answer(ctx) }) {
                     Icon(Icons.Default.Call, null, Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text("Cevapla")

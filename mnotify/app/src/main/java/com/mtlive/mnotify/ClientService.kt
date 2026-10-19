@@ -5,6 +5,7 @@ import android.app.Service
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
@@ -88,6 +89,16 @@ class ClientService : Service() {
         }
 
         var onEvent: ((JSONObject) -> Unit)? = null
+
+        /**
+         * Yanıtla: komut sunucuya gider, zil hemen susar. OFFHOOK'u beklemek
+         * bir iki saniye daha zil demekti; sunucu reddederse IDLE ya da nabız
+         * bildirimi zaten kaldırıyor.
+         */
+        fun answer(c: Context) {
+            send(msg("call_answer"))
+            Notif.call(c, Calls.openTitle().ifBlank { "Bilinmeyen" }, "ANSWERING")
+        }
 
         /**
          * Yazma arka planda olur; dönen değer yalnızca açık bir soket olup

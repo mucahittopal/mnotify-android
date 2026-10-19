@@ -355,6 +355,13 @@ object Notif {
     const val ID_CALL = 50
     const val ID_ALERT = 51
 
+    /**
+     * Süren çağrı zil bildiriminden ayrı kimlikte. Aynı kimliği sessiz kanala
+     * güncellemek Samsung'da çalan zili kesmiyordu, görüşme boyunca çalmaya
+     * devam ediyordu; bildirimi iptal etmek kesiyor.
+     */
+    const val ID_CALL_ON = 52
+
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
@@ -555,11 +562,24 @@ object Notif {
         // Ekran kapalıyken uyansın diye tam ekran niyeti. İzin verilmemişse
         // sistem bunu sessizce yüksek öncelikli bildirime düşürüyor.
         if (ringing) b.setFullScreenIntent(pi(c), true)
-        if (state == "DIALING") b.setContentText("Aranıyor")
+        when (state) {
+            "DIALING" -> b.setContentText("Aranıyor")
+            // Yanıtla'ya basıldı, sunucudan OFFHOOK henüz gelmedi.
+            "ANSWERING" -> b.setContentText("Bağlanıyor")
+        }
 
-        c.getSystemService(NotificationManager::class.java).notify(ID_CALL, b.build())
+        val nm = c.getSystemService(NotificationManager::class.java)
+        if (ringing) nm.notify(ID_CALL, b.build())
+        else {
+            // Zil bildirimi iptal: ses ancak böyle kesiliyor. Bkz. ID_CALL_ON.
+            nm.cancel(ID_CALL)
+            nm.notify(ID_CALL_ON, b.build())
+        }
     }
 
-    fun clearCall(c: Context) =
-        c.getSystemService(NotificationManager::class.java).cancel(ID_CALL)
+    fun clearCall(c: Context) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        nm.cancel(ID_CALL)
+        nm.cancel(ID_CALL_ON)
+    }
 }

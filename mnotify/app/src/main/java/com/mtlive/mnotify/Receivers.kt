@@ -90,7 +90,7 @@ class CallActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(c: Context, i: Intent) {
         when (i.action) {
-            ANSWER -> ClientService.send(msg("call_answer"))
+            ANSWER -> ClientService.answer(c)
             HANGUP -> {
                 ClientService.send(msg("call_hangup"))
                 Notif.clearCall(c)
