@@ -240,9 +240,14 @@ Kanal ayarları oluşturulduktan sonra değiştirilemediği için ses eklenirken
 kimlikleri `_v2` ile yenilendi, eskiler siliniyor.
 
 Mesaj bildirimi `MessagingStyle` ile son sekiz mesajı birlikte gösteriyor ve
-`RemoteInput` ile içinden cevap yazılabiliyor. İlk eşleşmede kuyruk baştan
-oynatıldığı için **10 dakikadan eski olaylar sessiz eklenir** — yoksa günler
-öncesinin mesajları için bildirim yağmuru oluyordu.
+`RemoteInput` ile içinden cevap yazılabiliyor.
+
+**Kuyruktan gelen olaylar ve bildirim.** Canlı olay her zaman bildirim açar.
+Kuyruktan (`replay`) gelen olay yalnızca **30 dakikadan yeniyse** açar: bağlantı
+sessizce ölüp istemci bunu fark edene kadar gelen mesaj ya da cevapsız çağrı
+böylece kaçmıyor, ama bir haftalık geçmişle yeniden eşleşince bildirim yağmuru
+da olmuyor. Kuyruktan gelen bir çağrı için zil hiç çalmaz — bitmiş bir çağrıya
+zil çalmanın anlamı yok — yalnızca cevapsız çağrı bildirimi düşer.
 
 ## Arayüz
 

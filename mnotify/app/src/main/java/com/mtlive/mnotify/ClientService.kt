@@ -22,6 +22,23 @@ import kotlin.concurrent.thread
  */
 private const val IDLE_MS = 45_000
 
+/**
+ * Kuyruktan gelen bir olayın bildirim açması için en çok ne kadar eski
+ * olabileceği.
+ *
+ * Kuyruktan gelen her olayı sessize almak yanlıştı: bağlantı sessizce ölüyor,
+ * istemci bunu en kötü [IDLE_MS] sonra fark ediyor, Bluetooth da menzil
+ * sınırında kopup bağlanıyor. O aralıkta gelen mesaj ve cevapsız çağrılar
+ * kalıcı olarak sessize düşüyordu - kullanıcı açısından "bildirim hiç
+ * gelmiyor" demek.
+ *
+ * Canlı olay her zaman bildirim açar. Kuyruktan gelen yalnızca bu pencere
+ * içindeyse açar: kısa bir kopmada kaçan bildirim yerine ulaşır, bir haftalık
+ * geçmişle yeniden eşleşince bildirim yağmuru olmaz. Eşik yalnızca bir üst
+ * sınır olduğu için iki telefon arasındaki saat farkı belirleyici değil.
+ */
+private const val REPLAY_NOTIFY_MS = 30 * 60_000L
+
 class ClientService : Service() {
 
     companion object {
@@ -376,6 +393,10 @@ class ClientService : Service() {
         // yutmaya yetiyordu.
         val replay = o.optBoolean("replay")
 
+        // Kuyruktan gelen ama henüz kaçırılmış sayılacak kadar taze olaylar.
+        val notifiable = !replay ||
+                System.currentTimeMillis() - o.optLong("ts") < REPLAY_NOTIFY_MS
+
         when (o.optString("t")) {
             // ping eski sürümlerden gelebilir; status onun yerini aldı.
             "ping" -> return
@@ -390,9 +411,7 @@ class ClientService : Service() {
                     o.optString("from"), o.optString("name"),
                     o.optString("body"), false, o.optLong("ts")
                 )
-                // Kuyruk oynatmasında günler öncesinin mesajları için bildirim
-                // yağmuru olmasın diye yalnızca canlı olaylar bildirim açıyor.
-                if (!replay) Notif.chat(this, chat)
+                if (notifiable) Notif.chat(this, chat)
             }
 
             // Kendi gönderdiğimizin sunucudan dönen kopyası. Bildirim açmayız.
@@ -424,7 +443,7 @@ class ClientService : Service() {
             }
 
             "error" -> Notif.alert(this, "MNotify hatası", o.optString("detail"))
-            "call" -> onCall(o, replay)
+            "call" -> onCall(o, replay, notifiable)
         }
         onEvent?.invoke(o)
     }
@@ -435,13 +454,15 @@ class ClientService : Service() {
      * zil çaldırır, ardından gelen IDLE de o an süren gerçek bir çağrının
      * bildirimini kapatırdı.
      */
-    private fun onCall(o: JSONObject, replay: Boolean) {
+    private fun onCall(o: JSONObject, replay: Boolean, notifiable: Boolean) {
         val state = o.optString("state")
         val number = o.optString("number")
         val name = o.optString("name")
 
         val finished = Calls.onState(state, number, name, o.optLong("ts"))
-        if (!replay && finished?.kind == Calls.Kind.CEVAPSIZ) Notif.missedCall(this, finished)
+        // Cevapsız çağrı bildirimi kaçırılmış olanı da kapsar; zil ise yalnızca
+        // canlı çağrıda çalar - bitmiş bir çağrı için zil çalmanın anlamı yok.
+        if (notifiable && finished?.kind == Calls.Kind.CEVAPSIZ) Notif.missedCall(this, finished)
 
         if (replay) return
         if (state == "IDLE") {
