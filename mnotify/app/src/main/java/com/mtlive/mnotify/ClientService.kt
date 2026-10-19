@@ -61,6 +61,13 @@ class ClientService : Service() {
         @Volatile
         var connected = false
 
+        /** Açık oturumun taşıyıcısı ("wifi" / "bt") ve karşı cihazın adı; kopukken boş. */
+        @Volatile
+        var transport = ""
+
+        @Volatile
+        var peer = ""
+
         /** Anahtar veya sürüm reddedildiyse sebebi. Arayüz bunu gösterir. */
         @Volatile
         var authError: String? = null
@@ -103,7 +110,6 @@ class ClientService : Service() {
     private var running = true
     private var wake: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var lastHost = ""
 
     // Bluetooth menzil dışındayken boşuna denememek için geri çekilme sayacı.
     private var btFails = 0
@@ -161,6 +167,7 @@ class ClientService : Service() {
             }
 
             connected = false
+            transport = ""
             out = null
             serverStatus = null
             // Kopukken de radyo açık kalmalı, yoksa yeniden bağlanamıyor.
@@ -337,7 +344,8 @@ class ClientService : Service() {
         out = link.writer
         connected = true
         authError = null
-        lastHost = link.label
+        transport = link.kind
+        peer = link.label
         refreshNotif()
         onEvent?.invoke(msg("_state", "ok" to true))
 
@@ -444,7 +452,7 @@ class ClientService : Service() {
 
     private fun refreshNotif() = Notif.update(
         this, 2, "MNotify istemci",
-        listOf("Bağlı - $lastHost", statusLine()).filter { it.isNotBlank() }.joinToString(" - ")
+        listOf("Bağlı - $peer", statusLine()).filter { it.isNotBlank() }.joinToString(" - ")
     )
 
     private fun dispatch(o: JSONObject) {

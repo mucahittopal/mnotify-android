@@ -535,6 +535,14 @@ ayakta kalması için izinler kadar önemli. Kullanıcı reddederse uygulama yin
   bir kez bağlandıktan sonra aday olur). RFCOMM bant genişliği WiFi'nin çok
   altında, büyük `backlog` ve rehber senkronu belirgin şekilde yavaş. Menzil de
   kısa.
+- **İnternet paylaşımını uygulama açamıyor.** Hotspot ve Bluetooth tethering
+  `TETHER_PRIVILEGED`, karşı cihazı PAN'a bağlamak `BLUETOOTH_PRIVILEGED`
+  ister; ikisi de sistem izni. Hotspot'tayken mobil veri zaten paylaşılıyor,
+  aynı WiFi'da interneti router veriyor. Bluetooth'tayken SIM'li telefonda
+  Bluetooth internet paylaşımı, ikinci telefonda o cihaz için "İnternet
+  erişimi" açık olmalı; bir kez ayarlanınca kalıyor. Ayarlardaki **İnternet
+  paylaşımı** bölümü her rolde doğru sistem ekranına götürür; istemci
+  Bluetooth'la bağlıyken interneti yoksa ana ekranda uyarır.
 - **Çağrı kontrolü üretici katmanına takılabilir.** `acceptRingingCall()` ve
   `endCall()` API 29'da deprecate edildi; yerlerine gelen `InCallService` yolu
   varsayılan telefon uygulaması olmayı gerektiriyor. `ANSWER_PHONE_CALLS` ile

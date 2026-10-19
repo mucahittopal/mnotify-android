@@ -3,9 +3,12 @@ package com.mtlive.mnotify
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
@@ -544,6 +547,17 @@ fun ClientScreen(onRoleReset: () -> Unit) {
     var settings by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf(ClientService.statusLine()) }
+    var noNet by remember { mutableStateOf(false) }
+
+    // Bluetooth'la bağlıyken bu telefonun interneti var mı, ekran açıkken
+    // izleniyor; tethering'i kullanıcı sistem ayarından açınca uyarı kalkar.
+    LaunchedEffect(ok) {
+        while (ok && ClientService.transport == "bt") {
+            noNet = !hasInternet(ctx)
+            delay(5000)
+        }
+        noNet = false
+    }
 
     DisposableEffect(Unit) {
         // Veri değişimi -> listeleri tazele.
@@ -601,6 +615,7 @@ fun ClientScreen(onRoleReset: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
 
+            if (noNet) NoInternetHint(ctx)
             call?.let { c -> CallCard(c) { call = null } }
 
             if (current == null) {
@@ -619,6 +634,57 @@ fun ClientScreen(onRoleReset: () -> Unit) {
             } else {
                 ChatThread(current, chat)
             }
+        }
+    }
+}
+
+/**
+ * Bluetooth üzerinden bağlıyken bu telefonun interneti yoksa gösterilir.
+ *
+ * Uygulama tethering'i kendisi açamıyor, karşı cihazı PAN'a da bağlayamıyor;
+ * ikisi de sistem izni istiyor. Yapılabilecek tek şey kullanıcıyı doğru
+ * sistem ayarına götürmek - bir kez ayarlanınca kalıyor.
+ */
+@Composable
+private fun NoInternetHint(ctx: Context) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+            Text("Bluetooth'la bağlısın, internet yok", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "SIM'li telefonda Bluetooth internet paylaşımı, burada \"${ClientService.peer}\" " +
+                        "için \"İnternet erişimi\" açılırsa internet de bu bağlantıdan gelir.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            TextButton(
+                { openSettings(ctx, Settings.ACTION_BLUETOOTH_SETTINGS) },
+                Modifier.align(Alignment.End)
+            ) { Text("Bluetooth ayarları") }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+/** Etkin ağ gerçekten internete çıkıyor mu (doğrulanmış), yalnızca bağlı mı. */
+private fun hasInternet(ctx: Context): Boolean {
+    val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return true
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}
+
+/** Sıradaki ilk açılabilen sistem ayar ekranı; üreticiler bazı eylemleri taşımıyor. */
+private fun openSettings(ctx: Context, vararg actions: String) {
+    for (a in actions) {
+        try {
+            ctx.startActivity(Intent(a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (ignored: ActivityNotFoundException) {
         }
     }
 }
@@ -1051,6 +1117,32 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                     btFirst,
                     enabled = bt
                 ) { btFirst = it }
+            }
+
+            item {
+                Section("İnternet paylaşımı")
+                Text(
+                    if (role == "server")
+                        "Paylaşımı uygulama açamıyor, sistem izni gerekiyor. Hotspot " +
+                                "açıkken mobil veri zaten paylaşılıyor. Bluetooth üzerinden " +
+                                "paylaşmak için burada Bluetooth internet paylaşımını aç; " +
+                                "ikinci telefon da Bluetooth ayarlarında bu cihaz için " +
+                                "\"İnternet erişimi\"ni açsın. Bir kez ayarlanınca kalıyor."
+                    else
+                        "Paylaşımı uygulama açamıyor, sistem izni gerekiyor. Hotspot'tayken " +
+                                "internet zaten geliyor. Bluetooth'tayken SIM'li telefonda " +
+                                "Bluetooth internet paylaşımı açık olmalı; sonra burada o " +
+                                "cihaz için \"İnternet erişimi\"ni aç. Bir kez ayarlanınca kalıyor.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton({
+                    if (role == "server") openSettings(
+                        ctx, "android.settings.TETHER_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS
+                    ) else openSettings(ctx, Settings.ACTION_BLUETOOTH_SETTINGS)
+                }, Modifier.fillMaxWidth()) {
+                    Text(if (role == "server") "Paylaşım ayarlarını aç" else "Bluetooth ayarlarını aç")
+                }
             }
 
             item {
