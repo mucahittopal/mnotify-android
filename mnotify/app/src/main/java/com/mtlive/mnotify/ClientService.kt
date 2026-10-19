@@ -476,6 +476,7 @@ class ClientService : Service() {
             "status" -> {
                 serverStatus = o
                 refreshNotif()
+                if (o.optInt("call", -1) == 0) settleCall(o.optLong("ts"))
             }
 
             "sms_in" -> {
@@ -536,7 +537,12 @@ class ClientService : Service() {
         // canlı çağrıda çalar - bitmiş bir çağrı için zil çalmanın anlamı yok.
         if (notifiable && finished?.kind == Calls.Kind.CEVAPSIZ) Notif.missedCall(this, finished)
 
-        if (replay) return
+        if (replay) {
+            // Kuyruk bildirim açmaz ama kapatabilir: kaçırılmış bir IDLE
+            // yerine ulaştıysa asılı kalan çağrı bildirimi gitmeli.
+            if (!Calls.isOpen()) Notif.clearCall(this)
+            return
+        }
         if (state == "IDLE") {
             Notif.clearCall(this)
             return
@@ -547,6 +553,20 @@ class ClientService : Service() {
         val who = if (name.isNotBlank() || number.isNotBlank()) displayName(name, number)
         else Calls.openTitle().ifBlank { "Bilinmeyen" }
         Notif.call(this, who, state)
+    }
+
+    /**
+     * Sunucu nabızda "çağrı yok" diyor. Bizde süren görünen çağrı varsa
+     * sonuçlandırılır (cevapsızsa bildirimi açılır) ve çağrı bildirimi
+     * kaldırılır. Çağrı çok tazeyse [Calls.settle] dokunmaz; nabız çağrıdan
+     * önce hesaplanmış olabilir.
+     */
+    private fun settleCall(statusTs: Long) {
+        val finished = Calls.settle(statusTs)
+        if (finished == null && Calls.isOpen()) return
+        if (finished?.kind == Calls.Kind.CEVAPSIZ) Notif.missedCall(this, finished)
+        Notif.clearCall(this)
+        if (finished != null) onEvent?.invoke(msg("call", "state" to "IDLE"))
     }
 
     override fun onDestroy() {

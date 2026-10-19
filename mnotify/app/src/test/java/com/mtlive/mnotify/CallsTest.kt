@@ -125,4 +125,29 @@ class CallsTest {
         akis(Triple("RINGING", "+905321234567", 1000L), Triple("IDLE", "", 2000L))
         assertEquals("Ayşe", Calls.all().first().title)
     }
+
+    @Test
+    fun `nabız çağrı yok diyorsa süren çağrı sonuçlanır`() {
+        akis(Triple("RINGING", "+905321234567", 1000L))
+        assertEquals(true, Calls.isOpen())
+
+        val e = Calls.settle(30_000L)
+        assertEquals(Calls.Kind.CEVAPSIZ, e?.kind)
+        assertEquals("+905321234567", e?.number)
+        assertEquals(false, Calls.isOpen())
+        assertEquals(1, Calls.all().size)
+    }
+
+    @Test
+    fun `çağrının hemen ardındaki nabız çağrıyı kapatmaz`() {
+        akis(Triple("RINGING", "+905321234567", 1000L))
+        assertNull(Calls.settle(2500L))
+        assertEquals(true, Calls.isOpen())
+    }
+
+    @Test
+    fun `süren çağrı yokken nabız bir şey yapmaz`() {
+        assertNull(Calls.settle(30_000L))
+        assertEquals(0, Calls.all().size)
+    }
 }

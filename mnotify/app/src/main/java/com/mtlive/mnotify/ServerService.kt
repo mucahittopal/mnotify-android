@@ -226,9 +226,20 @@ class ServerService : Service() {
      */
     private fun deviceStatus(): JSONObject {
         val bm = getSystemService(BatteryManager::class.java)
+        val tm = getSystemService(TelephonyManager::class.java)
         val signal = try {
             // READ_PHONE_STATE yoksa veya SIM yoksa -1 döner, istemci gizler.
-            getSystemService(TelephonyManager::class.java).signalStrength?.level ?: -1
+            tm.signalStrength?.level ?: -1
+        } catch (e: Exception) {
+            -1
+        }
+        // Nabız çağrı durumunu da taşıyor (0 boşta, 1 çalıyor, 2 görüşmede).
+        // İstemci bir IDLE olayını kaçırdıysa - kopma, sunucunun yeniden
+        // kurulması - süren çağrı sanmaya devam ediyor ve bildirim asılı
+        // kalıyordu; nabız 20 saniyede bir gerçeğe çekiyor.
+        @Suppress("DEPRECATION")
+        val call = try {
+            tm.callState
         } catch (e: Exception) {
             -1
         }
@@ -236,7 +247,8 @@ class ServerService : Service() {
             "status",
             "batt" to bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
             "charging" to bm.isCharging,
-            "signal" to signal
+            "signal" to signal,
+            "call" to call
         )
     }
 

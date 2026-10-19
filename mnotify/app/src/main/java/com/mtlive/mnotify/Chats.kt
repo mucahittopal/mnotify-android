@@ -340,6 +340,23 @@ object Calls {
         return null
     }
 
+    @Synchronized
+    fun isOpen(): Boolean = open != null
+
+    /**
+     * Sunucunun nabzı "çağrı yok" diyorsa ama bizde süren bir çağrı varsa onu
+     * sonuçlandırır: IDLE olayı kaçmış demektir - bağlantı tam o anda kopmuş ya
+     * da sunucu yeniden kurulmuş. Çağrının hemen ardından gelen, ondan önce
+     * hesaplanmış bir nabız yanıltmasın diye yalnızca çağrı başlangıcından
+     * belirgin biçimde sonraki nabız geçerli.
+     */
+    @Synchronized
+    fun settle(statusTs: Long): Entry? {
+        val cur = open ?: return null
+        if (statusTs - cur.ts < 3000) return null
+        return onState("IDLE", "", "", statusTs)
+    }
+
     /**
      * Süren çağrının başlığı. OFFHOOK gibi durum olayları numarasız geldiği
      * için bildirimde "Bilinmeyen" görünmesin diye biriken kimlik kullanılıyor.

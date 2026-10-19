@@ -263,7 +263,9 @@ Kuyruktan (`replay`) gelen olay yalnızca **30 dakikadan yeniyse** açar: bağla
 sessizce ölüp istemci bunu fark edene kadar gelen mesaj ya da cevapsız çağrı
 böylece kaçmıyor, ama bir haftalık geçmişle yeniden eşleşince bildirim yağmuru
 da olmuyor. Kuyruktan gelen bir çağrı için zil hiç çalmaz — bitmiş bir çağrıya
-zil çalmanın anlamı yok — yalnızca cevapsız çağrı bildirimi düşer.
+zil çalmanın anlamı yok — yalnızca cevapsız çağrı bildirimi düşer. Kuyruktan
+gelen `IDLE` ise açık çağrı kalmadıysa asılı çağrı bildirimini kaldırır;
+kuyruk bildirim açmaz ama kapatabilir.
 
 ## Arayüz
 
@@ -339,7 +341,7 @@ edilmez, uyarı gösterilir.
 {"t":"call",    "seq":145, "number":"+90...", "name":"Ahmet", "state":"RINGING"}
 {"t":"backlog", "items":[{"addr":"...","name":"...","body":"...","ts":0,"out":false}]}
 {"t":"error",   "detail":"..."}
-{"t":"status",  "batt":72, "charging":true, "signal":3}
+{"t":"status",  "batt":72, "charging":true, "signal":3, "call":0}
 {"t":"contacts","items":[{"n":"Ahmet Yılmaz","p":"+90..."}]}
 ```
 
@@ -352,6 +354,14 @@ Kalıcı olayların (`sms_in`, `sms_out`, `call`) artan bir `seq` alanı vardır
 ölmesini engelliyor. Eski `ping` mesajının yerini aldı — bilgi taşıdığı için
 daha faydalı bir keepalive. `signal` değeri `SignalStrength.getLevel()` (0-4),
 izin yoksa veya SIM takılı değilse `-1` gelir ve istemci alanı gizler.
+
+`call` sunucu telefonun o anki çağrı durumu (`TelephonyManager.getCallState`:
+0 boşta, 1 çalıyor, 2 görüşmede). İstemci bir `IDLE` olayını kaçırmışsa —
+bağlantı tam o anda koptu ya da sunucu yeniden kuruldu — süren çağrı sanmaya
+devam ediyor ve çağrı bildirimi asılı kalıyordu. Nabız `0` diyorsa istemci
+açık görünen çağrıyı sonuçlandırır (cevapsızsa bildirimini açar) ve çağrı
+bildirimini kaldırır. Çağrı başlangıcından 3 saniyeden yeni bir nabız bunu
+yapmaz: nabız çağrıdan hemen önce hesaplanıp ondan sonra ulaşmış olabilir.
 
 **Client → Server**
 
@@ -435,7 +445,7 @@ Kotlin, Android bağımlılığı yok.
 ./gradlew test
 ```
 
-42 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
+51 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
 (`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
 tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama.
 
