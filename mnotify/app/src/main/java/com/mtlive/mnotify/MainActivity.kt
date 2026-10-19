@@ -3,7 +3,6 @@ package com.mtlive.mnotify
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -662,7 +661,7 @@ private fun NoInternetHint(ctx: Context) {
                 style = MaterialTheme.typography.bodySmall
             )
             TextButton(
-                { openSettings(ctx, Settings.ACTION_BLUETOOTH_SETTINGS) },
+                { openSettings(ctx, Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
                 Modifier.align(Alignment.End)
             ) { Text("Bluetooth ayarları") }
         }
@@ -684,17 +683,30 @@ private fun hasInternet(ctx: Context): Boolean {
  * ayrı görev açmak Samsung'da Ayarlar'ın en son kaldığı sayfayı öne
  * getiriyordu.
  */
-private fun openSettings(ctx: Context, vararg actions: String) {
-    for (a in actions) {
+private fun openSettings(ctx: Context, vararg intents: Intent) {
+    for (i in intents) {
         try {
-            val i = Intent(a)
             if (ctx !is Activity) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(i)
             return
-        } catch (ignored: ActivityNotFoundException) {
+        } catch (ignored: Exception) {
+            // Eylemi karşılayan yok ya da bileşen dışa kapalı; sıradakine geç.
         }
     }
 }
+
+/**
+ * Sistemin internet paylaşımı ekranı. Eylem adı gizli API ve LG'de yok;
+ * bileşen adı AOSP'den geliyor ve orada da açılıyor. İkisi de tutmazsa
+ * ağ ayarlarının ana sayfası, paylaşım orada bir dokunuş uzakta.
+ */
+private fun tetherIntents() = arrayOf(
+    Intent("android.settings.TETHER_SETTINGS"),
+    Intent().setClassName(
+        "com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity"
+    ),
+    Intent(Settings.ACTION_WIRELESS_SETTINGS)
+)
 
 @Composable
 private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
@@ -1144,9 +1156,8 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedButton({
-                    if (role == "server") openSettings(
-                        ctx, "android.settings.TETHER_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS
-                    ) else openSettings(ctx, Settings.ACTION_BLUETOOTH_SETTINGS)
+                    if (role == "server") openSettings(ctx, *tetherIntents())
+                    else openSettings(ctx, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                 }, Modifier.fillMaxWidth()) {
                     Text(if (role == "server") "Paylaşım ayarlarını aç" else "Bluetooth ayarlarını aç")
                 }
