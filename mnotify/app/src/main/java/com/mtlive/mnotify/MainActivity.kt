@@ -3,6 +3,7 @@ package com.mtlive.mnotify
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -204,7 +205,11 @@ class MainActivity : ComponentActivity() {
      */
     private fun askBatteryExemption() {
         val pm = getSystemService(PowerManager::class.java) ?: return
-        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            // Pil muafiyeti alınmış; sıradaki açılışta bir sonraki özel erişim.
+            askFullScreen()
+            return
+        }
         runCatching {
             @SuppressLint("BatteryLife")
             val i = Intent(
@@ -212,6 +217,26 @@ class MainActivity : ComponentActivity() {
                 Uri.parse("package:$packageName")
             )
             startActivity(i)
+        }
+    }
+
+    /**
+     * Android 14+ tam ekran bildirimi ayrı bir özel erişim olarak yönetiyor.
+     * Kapalıysa çalan çağrı kilitli ekranda yalnızca sessiz bir satır oluyor,
+     * ekran yanmıyor. Sistem ayar sayfası açılır, kullanıcı anahtarı kendisi
+     * çevirir.
+     */
+    private fun askFullScreen() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (nm.canUseFullScreenIntent()) return
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    Uri.parse("package:$packageName")
+                )
+            )
         }
     }
 }

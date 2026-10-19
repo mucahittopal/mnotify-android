@@ -257,6 +257,15 @@ gösteriyor: kilit ekranında cevapla/reddet düğmeleriyle ve `USAGE_NOTIFICATI
 ses akışıyla. Çalarken ayrıca **tam ekran niyeti** veriliyor; izin verilmemişse
 sistem sessizce yüksek öncelikli bildirime düşürüyor.
 
+Tam ekran niyeti `CallActivity`'ye gidiyor: `showWhenLocked` + `turnScreenOn`
+ile kilidin üstünde açılan, ekranı yakan, cevapla/reddet düğmeli çağrı ekranı.
+Önce `MainActivity`'ye gidiyordu ve etkinlik kilidin arkasında açılıyordu —
+ekran karanlık kalıyor, kullanıcı zili duyup hiçbir şey görmüyordu. Ekran
+kimliği canlı okuyor (RINGING önce numarasız geliyor) ve çağrı başka yerden
+cevaplanınca ya da bitince kendini kapatıyor. Android 14+ tam ekran bildirimi
+ayrı bir özel erişim olarak yönetiyor; kapalıysa uygulama pil muafiyetinden
+sonraki açılışta sistem ayar sayfasını açıyor.
+
 Kanal ayarları oluşturulduktan sonra değiştirilemediği için ses eklenirken kanal
 kimlikleri `_v2` ile yenilendi, eskiler siliniyor.
 

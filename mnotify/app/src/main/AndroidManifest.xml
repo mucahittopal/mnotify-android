@@ -60,6 +60,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Calan cagri: kilidin ustunde acilir, ekrani yakar, son uygulamalarda gorunmez. -->
+        <activity
+            android:name=".CallActivity"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"/>
+
         <service
             android:name=".ServerService"
             android:exported="false"

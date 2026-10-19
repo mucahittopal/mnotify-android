@@ -422,6 +422,13 @@ object Notif {
         c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
     )
 
+    /** Tam ekran niyeti: kilidin üstünde açılan çağrı ekranı. Bkz. CallActivity. */
+    private fun callPi(c: Context) = PendingIntent.getActivity(
+        c, 1,
+        Intent(c, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_IMMUTABLE
+    )
+
     fun ongoing(c: Context, t: String, s: String): Notification =
         NotificationCompat.Builder(c, BG)
             .setContentTitle(t)
@@ -561,7 +568,7 @@ object Notif {
 
         // Ekran kapalıyken uyansın diye tam ekran niyeti. İzin verilmemişse
         // sistem bunu sessizce yüksek öncelikli bildirime düşürüyor.
-        if (ringing) b.setFullScreenIntent(pi(c), true)
+        if (ringing) b.setFullScreenIntent(callPi(c), true)
         when (state) {
             "DIALING" -> b.setContentText("Aranıyor")
             // Yanıtla'ya basıldı, sunucudan OFFHOOK henüz gelmedi.

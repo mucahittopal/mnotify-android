@@ -348,6 +348,10 @@ object Calls {
     @Synchronized
     fun isOpen(): Boolean = open != null
 
+    /** Çalan, henüz cevaplanmamış gelen çağrı var mı. Kilit ekranı bunu izliyor. */
+    @Synchronized
+    fun ringing(): Boolean = open?.let { it.kind == Kind.GELEN && !it.answered } == true
+
     /**
      * Sunucunun nabzı "çağrı yok" diyorsa ama bizde süren bir çağrı varsa onu
      * sonuçlandırır: IDLE olayı kaçmış demektir - bağlantı tam o anda kopmuş ya
