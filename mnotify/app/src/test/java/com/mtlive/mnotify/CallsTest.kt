@@ -150,4 +150,18 @@ class CallsTest {
         assertNull(Calls.settle(30_000L))
         assertEquals(0, Calls.all().size)
     }
+
+    @Test
+    fun `telefondan yapılan giden çağrı DIALING olmadan OFFHOOK ile başlar`() {
+        val sonuc = akis(
+            Triple("OFFHOOK", "", 1000L),
+            Triple("OFFHOOK", "+905321234567", 1000L),
+            Triple("IDLE", "", 9000L),
+            Triple("IDLE", "+905321234567", 9000L)
+        )
+        assertEquals(1, sonuc.size)
+        assertEquals(Calls.Kind.GIDEN, sonuc[0].kind)
+        assertEquals("+905321234567", sonuc[0].number)
+        assertEquals(1000L, sonuc[0].ts)
+    }
 }

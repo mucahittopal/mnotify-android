@@ -310,7 +310,12 @@ object Calls {
             }
 
             "OFFHOOK" -> {
-                val cur = o ?: return null
+                // RINGING ya da DIALING görmeden OFFHOOK: SIM'li telefonun
+                // kendisinden yapılan giden çağrı. PHONE_STATE giden çağrı için
+                // DIALING yayınlamıyor, doğrudan OFFHOOK geliyor; DIALING yalnızca
+                // sunucu istemci adına aradığında var. Yok sayılınca bu çağrılar
+                // listeye hiç girmiyordu.
+                val cur = o ?: Open(Kind.GIDEN, ts).also { open = it }
                 cur.answered = true
                 if (number.isNotBlank()) cur.number = number
                 if (name.isNotBlank()) cur.name = name

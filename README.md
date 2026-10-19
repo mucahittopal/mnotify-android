@@ -345,7 +345,11 @@ edilmez, uyarı gösterilir.
 {"t":"contacts","items":[{"n":"Ahmet Yılmaz","p":"+90..."}]}
 ```
 
-`state` değerleri: `RINGING`, `OFFHOOK`, `DIALING`, `IDLE`.
+`state` değerleri: `RINGING`, `OFFHOOK`, `DIALING`, `IDLE`. `DIALING` yalnızca
+sunucu istemci adına aradığında gönderilir; SIM'li telefonun kendisinden
+yapılan giden çağrı için `PHONE_STATE` doğrudan `OFFHOOK` yayınlar. İstemci
+`RINGING`/`DIALING` görmeden gelen `OFFHOOK`'u giden çağrı olarak açar, yoksa
+bu çağrılar listeye hiç girmiyordu.
 
 Kalıcı olayların (`sms_in`, `sms_out`, `call`) artan bir `seq` alanı vardır.
 `backlog` ve `status` anlıktır, `seq` taşımaz.
@@ -445,7 +449,7 @@ Kotlin, Android bağımlılığı yok.
 ./gradlew test
 ```
 
-51 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
+52 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
 (`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
 tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama.
 
