@@ -2,6 +2,8 @@ package com.mtlive.mnotify
 
 import android.annotation.SuppressLint
 import android.app.Service
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -13,6 +15,7 @@ import org.json.JSONObject
 import java.io.PrintWriter
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
@@ -38,6 +41,16 @@ private const val IDLE_MS = 45_000
  * sınır olduğu için iki telefon arasındaki saat farkı belirleyici değil.
  */
 private const val REPLAY_NOTIFY_MS = 30 * 60_000L
+
+/**
+ * WiFi üzerinden bağlıyken Bluetooth'un ne sıklıkla yeniden deneneceği.
+ *
+ * "Önce Bluetooth" yalnızca bağlanma anında geçerliydi: o anda menzil dışında
+ * ya da kapalı olan sunucu sonradan yaklaşsa da istemci WiFi'da kalıyordu -
+ * bağlantı kopana kadar, yani belki günlerce. Bir deneme menzil dışı cihaz
+ * için on saniye kadar radyo demek; beş dakikada bir göze alınabilir.
+ */
+private const val BT_PROBE_MS = 5 * 60_000L
 
 class ClientService : Service() {
 
@@ -96,6 +109,9 @@ class ClientService : Service() {
     private var btFails = 0
     private var btSkipUntil = 0L
 
+    // WiFi oturumu sürerken Bluetooth tutarsa yeni bağlantı buradan alınır.
+    private val upgrade = AtomicReference<Link?>()
+
 
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
@@ -133,7 +149,7 @@ class ClientService : Service() {
         while (running) {
             // Anahtar yanlışsa saniyede bir denemenin anlamı yok, uzun bekle.
             var wait = 3000L
-            val link = connect()
+            val link = upgrade.getAndSet(null) ?: connect()
 
             if (link != null) {
                 try {
@@ -255,8 +271,16 @@ class ClientService : Service() {
      * Hotspot kapalıyken yedek yol. Yalnızca eşleşmiş cihazlar denenir, tarama
      * yapılmaz - cihazların önceden eşleştirilmiş olması gerekiyor.
      *
-     * Bağlanamayan her cihaz için RFCOMM yaklaşık 10 saniye bekletiyor, bu
-     * yüzden en son çalışan adres başa alınıyor.
+     * Bağlanamayan her cihaz için RFCOMM on saniye kadar bekletiyor. Eşleşmiş
+     * listede kulaklık, araç, bilgisayar da var ve hiçbiri sunucu olamaz; o
+     * yüzden yalnızca en son çalışan adres, MNotify hizmetini ilan ettiği
+     * bilinen cihazlar ve telefon sınıfındakiler deneniyor.
+     *
+     * Burada eskiden connect() öncesi cancelDiscovery() çağrısı vardı. API 31
+     * ve sonrasında o çağrı BLUETOOTH_SCAN istiyor; uygulama tarama yapmadığı
+     * için o izin yok ve çağrı SecurityException fırlatıyordu - her cihaz daha
+     * bağlanmayı denemeden eleniyor, Bluetooth hiç tutmuyordu. Tarama zaten
+     * başlatılmıyor, iptal edecek bir şey yok.
      */
     @SuppressLint("MissingPermission")
     private fun connectBt(): Link? {
@@ -270,7 +294,9 @@ class ClientService : Service() {
 
         val last = Prefs.btDevice(this)
         val devices = try {
-            adapter.bondedDevices.orEmpty().sortedByDescending { it.address == last }
+            adapter.bondedDevices.orEmpty()
+                .filter { it.address == last || it.advertisesMnotify() || it.isPhone() }
+                .sortedByDescending { it.address == last }
         } catch (e: SecurityException) {
             return null
         }
@@ -279,7 +305,6 @@ class ClientService : Service() {
             if (!running) return null
             try {
                 val s = dev.createRfcommSocketToServiceRecord(MNOTIFY_UUID)
-                adapter.cancelDiscovery()
                 s.connect()
                 Prefs.setBtDevice(this, dev.address)
                 return BtLink(s, dev.name ?: dev.address)
@@ -288,6 +313,15 @@ class ClientService : Service() {
         }
         return null
     }
+
+    /** Eşleşme sırasında önbelleğe alınan SDP kayıtlarında MNotify var mı. */
+    @SuppressLint("MissingPermission")
+    private fun BluetoothDevice.advertisesMnotify() =
+        uuids?.any { it.uuid == MNOTIFY_UUID } == true
+
+    @SuppressLint("MissingPermission")
+    private fun BluetoothDevice.isPhone() =
+        bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.PHONE
 
     /** WiFi kilidi yalnızca TCP taşıyıcısı kullanılırken gerekli. */
     private fun syncWifiLock(need: Boolean) {
@@ -324,16 +358,46 @@ class ClientService : Service() {
         // tetiklenmiyordu. TCP keepalive varsayılanı saatler sürdüğü için
         // kurtarmıyor. Sunucunun 20 saniyelik nabzı bu yüzden var.
         link.timeout(IDLE_MS)
-        while (running) {
-            val l = try {
-                link.reader.readLine()
-            } catch (e: Exception) {
-                // Zaman aşımı da dahil: bu bağlantı ölü, dışarıda yeniden kurulur.
-                null
-            } ?: break
+        val probe = if (link.kind == "wifi") probeBt(link) else null
+        try {
+            while (running) {
+                val l = try {
+                    link.reader.readLine()
+                } catch (e: Exception) {
+                    // Zaman aşımı da dahil: bu bağlantı ölü, dışarıda yeniden kurulur.
+                    null
+                } ?: break
 
-            link.timeout(IDLE_MS)
-            if (l.isNotBlank()) dispatch(JSONObject(l))
+                link.timeout(IDLE_MS)
+                if (l.isNotBlank()) dispatch(JSONObject(l))
+            }
+        } finally {
+            probe?.interrupt()
+        }
+    }
+
+    /**
+     * WiFi oturumu boyunca [BT_PROBE_MS] aralıkla Bluetooth'u dener. Tutarsa
+     * yeni bağlantıyı [upgrade] alanına koyup WiFi soketini kapatır; okuma
+     * döngüsü düşer, ana döngü Bluetooth bağlantısıyla devam eder. Oturum
+     * kendiliğinden bitince kesintiyle durdurulur.
+     */
+    private fun probeBt(current: Link): Thread = thread {
+        try {
+            while (running) {
+                Thread.sleep(BT_PROBE_MS)
+                if (!Prefs.btFirst(this)) continue
+                val bt = connectBt() ?: continue
+                // Biz bağlanırken oturum bittiyse ana döngü zaten yeniden kuruyor.
+                if (Thread.currentThread().isInterrupted) {
+                    bt.close()
+                    return@thread
+                }
+                upgrade.set(bt)
+                current.close()
+                return@thread
+            }
+        } catch (ignored: InterruptedException) {
         }
     }
 

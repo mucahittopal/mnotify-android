@@ -178,7 +178,23 @@ atlanır** ve WiFi öne geçer. Ayarlardan hem Bluetooth tamamen kapatılabilir 
 de sıra ("Önce Bluetooth") değiştirilebilir.
 
 Bluetooth yolu **tarama yapmaz**, yalnızca daha önce eşleştirilmiş cihazları
-dener. En son çalışan adres başa alınır ve `SharedPreferences`'a yazılır.
+dener — ama hepsini değil. Eşleşmiş listede kulaklık, araç kiti, bilgisayar da
+olur ve hiçbiri sunucu olamaz; bağlanamayan her cihaz RFCOMM'da on saniyeye
+yakın bekletir. O yüzden aday yalnızca **en son çalışan adres, SDP önbelleğinde
+MNotify hizmeti görünenler ve telefon sınıfındaki cihazlar**. En son çalışan
+adres başa alınır ve `SharedPreferences`'a yazılır.
+
+Bağlanmadan önce `cancelDiscovery()` çağrılmıyor: API 31 ve sonrasında o çağrı
+`BLUETOOTH_SCAN` istiyor, uygulama tarama yapmadığı için o izin yok ve çağrı
+`SecurityException` fırlatıp her adayı daha `connect()` denenmeden eliyordu.
+Bluetooth'un "hiç bağlanmaması"nın sebebi buydu.
+
+**WiFi'dan Bluetooth'a yükseltme.** "Önce Bluetooth" yalnızca bağlanma anında
+geçerli olsa, o anda menzil dışında kalan sunucu sonradan yaklaşsa da istemci
+WiFi'da kalırdı — bağlantı kopana kadar, belki günlerce. Bu yüzden WiFi
+üzerinden bağlıyken **beş dakikada bir Bluetooth yeniden denenir**; tutarsa
+WiFi soketi kapatılır ve oturum Bluetooth üzerinden devam eder. "Önce
+Bluetooth" kapalıysa bu deneme yapılmaz.
 
 **Hotspot artık zorunlu değil.** İki cihaz aynı WiFi ağındaysa o yeterli;
 sunucunun adresi QR ile gelir. Adres bayatlarsa (DHCP yenilemesi, ağ değişimi)
@@ -514,9 +530,11 @@ ayakta kalması için izinler kadar önemli. Kullanıcı reddederse uygulama yin
   olan "AP isolation" ayarı cihazların birbirine erişmesini engeller; o durumda
   hotspot ya da Bluetooth kullanmak gerekir.
 - **Bluetooth yedeği önceden eşleştirme istiyor.** Tarama yapılmıyor; iki cihaz
-  Android ayarlarından birbiriyle eşleştirilmiş olmalı. RFCOMM bant genişliği
-  WiFi'nin çok altında, büyük `backlog` ve rehber senkronu belirgin şekilde
-  yavaş. Menzil de kısa. Hotspot açıksa TCP tercih edilir.
+  Android ayarlarından birbiriyle eşleştirilmiş olmalı ve sunucu Bluetooth
+  sınıfı olarak "telefon" görünmeli (tablet ya da başka sınıf bir cihaz ancak
+  bir kez bağlandıktan sonra aday olur). RFCOMM bant genişliği WiFi'nin çok
+  altında, büyük `backlog` ve rehber senkronu belirgin şekilde yavaş. Menzil de
+  kısa.
 - **Çağrı kontrolü üretici katmanına takılabilir.** `acceptRingingCall()` ve
   `endCall()` API 29'da deprecate edildi; yerlerine gelen `InCallService` yolu
   varsayılan telefon uygulaması olmayı gerektiriyor. `ANSWER_PHONE_CALLS` ile

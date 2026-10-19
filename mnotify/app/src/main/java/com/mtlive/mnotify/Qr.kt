@@ -7,12 +7,15 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
@@ -125,7 +128,21 @@ fun QrScanner(onResult: (String) -> Unit, onCancel: () -> Unit) {
                             val provider = future.get()
                             val preview = Preview.Builder().build()
                                 .also { it.setSurfaceProvider(view.surfaceProvider) }
+                            // Çözümleme karesi varsayılan olarak 640x480 geliyor;
+                            // ekrandaki kare kodun bir modülü iki üç piksele düşüyor
+                            // ve kod çerçevede dursa da okunmuyordu.
                             val analysis = ImageAnalysis.Builder()
+                                .setResolutionSelector(
+                                    ResolutionSelector.Builder()
+                                        .setResolutionStrategy(
+                                            ResolutionStrategy(
+                                                Size(1280, 720),
+                                                ResolutionStrategy
+                                                    .FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                            )
+                                        )
+                                        .build()
+                                )
                                 .setBackpressureStrategy(
                                     ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
                                 )
@@ -153,7 +170,14 @@ fun QrScanner(onResult: (String) -> Unit, onCancel: () -> Unit) {
 private class QrAnalyzer(private val onFound: (String) -> Unit) : ImageAnalysis.Analyzer {
 
     private val reader = MultiFormatReader().apply {
-        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+        setHints(
+            mapOf(
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                // Kare başına birkaç on milisaniye daha harcıyor; eğik tutulan
+                // ya da parlayan ekrandaki kodu da yakalıyor.
+                DecodeHintType.TRY_HARDER to true
+            )
+        )
     }
 
     override fun analyze(image: ImageProxy) {
@@ -180,16 +204,15 @@ private class QrAnalyzer(private val onFound: (String) -> Unit) : ImageAnalysis.
         }
     }
 
-    /** Telefon yan tutulduğunda da okusun diye 90 derece çevirip tekrar dener. */
-    private fun decode(source: PlanarYUVLuminanceSource): String? {
-        for (s in listOf(source, source.rotateCounterClockwise())) {
-            try {
-                return reader.decodeWithState(BinaryBitmap(HybridBinarizer(s))).text
-            } catch (ignored: Exception) {
-            } finally {
-                reader.reset()
-            }
-        }
-        return null
+    /**
+     * Kare kod yönünü bulucu desenlerinden kendisi çıkarıyor; döndürüp yeniden
+     * denemek yalnızca kare başına süreyi ikiye katlıyordu.
+     */
+    private fun decode(source: PlanarYUVLuminanceSource): String? = try {
+        reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+    } catch (ignored: Exception) {
+        null
+    } finally {
+        reader.reset()
     }
 }
