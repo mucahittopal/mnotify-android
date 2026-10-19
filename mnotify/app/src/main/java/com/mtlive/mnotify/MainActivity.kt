@@ -678,11 +678,18 @@ private fun hasInternet(ctx: Context): Boolean {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 }
 
-/** Sıradaki ilk açılabilen sistem ayar ekranı; üreticiler bazı eylemleri taşımıyor. */
+/**
+ * Sıradaki ilk açılabilen sistem ayar ekranı; üreticiler bazı eylemleri
+ * taşımıyor. Ekran kendi görevimizde açılıyor ki geri tuşu uygulamaya dönsün;
+ * ayrı görev açmak Samsung'da Ayarlar'ın en son kaldığı sayfayı öne
+ * getiriyordu.
+ */
 private fun openSettings(ctx: Context, vararg actions: String) {
     for (a in actions) {
         try {
-            ctx.startActivity(Intent(a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val i = Intent(a)
+            if (ctx !is Activity) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(i)
             return
         } catch (ignored: ActivityNotFoundException) {
         }
