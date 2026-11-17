@@ -111,11 +111,12 @@ object Chats {
 
     /** Konuşma açıldı, cevap yazıldı ya da bildirimde "Okundu" denildi. */
     @Synchronized
-    fun markRead(k: String) {
-        val c = map[k] ?: return
-        if (c.unread == 0) return
+    fun markRead(k: String): Boolean {
+        val c = map[k] ?: return false
+        if (c.unread == 0) return false
         c.unread = 0
         Stores.changed()
+        return true
     }
 
     @Synchronized

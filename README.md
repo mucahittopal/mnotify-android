@@ -282,9 +282,17 @@ gelen `IDLE` ise açık çağrı kalmadıysa asılı çağrı bildirimini kaldı
 kuyruk bildirim açmaz ama kapatabilir.
 
 **Okundu.** Mesaj bildiriminde Cevapla'nın yanında Okundu düğmesi var:
-konuşmayı okunmuş sayar ve bildirimi kaldırır. Okunmamış sayacı yalnızca bu
-telefonda tutulur; SIM'li telefonun SMS veritabanına dokunmak varsayılan SMS
-uygulaması olmayı gerektirir.
+konuşmayı okunmuş sayar, bildirimi kaldırır ve sunucuya `mark_read` yollar.
+Sunucu varsayılan SMS uygulamasıysa o numaranın okunmamış mesajlarını kendi
+SMS veritabanında da okundu yapar; değilse komut yok sayılır.
+
+**Varsayılan SMS uygulaması (isteğe bağlı).** Ayarlardan MNotify varsayılan
+SMS uygulaması seçilebilir (`RoleManager.ROLE_SMS`). Bunun için gereken
+bileşenler manifestte: `SMS_DELIVER` ve `WAP_PUSH_DELIVER` alıcıları,
+`RESPOND_VIA_MESSAGE` servisi ve `SENDTO` niyeti. Varsayılanken sistem
+mesajları kendisi kaydetmediği için gelen ve giden SMS'i uygulama yazar;
+`SMS_RECEIVED` alıcısı o durumda susar, yoksa mesaj istemciye iki kez
+giderdi. **MMS ve grup mesajı desteği yok**: varsayılanken gelen MMS kaybolur.
 
 **Rehber iki telefonun birleşimi.** Numara SIM'li telefonda kayıtlı değilse
 olay isimsiz gelir; istemci kendi rehberini de okur ve ikisini numaraya göre

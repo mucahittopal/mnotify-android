@@ -175,6 +175,10 @@ class ServerService : Service() {
             when (o.optString("t")) {
                 "send_sms" -> sendSms(o.getString("to"), o.getString("body"))
 
+                // İstemcide okundu denildi. Varsayılan SMS uygulaması değilsek
+                // veritabanına yazamayız; Sms.markRead o durumda bir şey yapmaz.
+                "mark_read" -> Sms.markRead(this, o.optString("addr"))
+
                 "call_answer" -> answer()
                 "call_hangup" -> hangup()
                 "call_dial" -> dial(o.getString("number"))
@@ -287,6 +291,8 @@ class ServerService : Service() {
         val parts = sm.divideMessage(body)
         if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, null, null)
         else sm.sendTextMessage(to, null, body, null, null)
+        // Varsayılan SMS uygulamasının gönderdiğini sistem kaydetmiyor.
+        if (Sms.isDefault(this)) Sms.storeOut(this, to, body)
         Bus.push(this, msg("sms_out", "to" to to, "body" to body))
     }
 

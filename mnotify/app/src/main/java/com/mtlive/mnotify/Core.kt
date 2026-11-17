@@ -5,12 +5,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
+import android.provider.Telephony
 import android.telephony.SmsManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
@@ -319,6 +321,66 @@ object Sms {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
             c.getSystemService(SmsManager::class.java)
         else SmsManager.getDefault()
+
+    /**
+     * Uygulama varsayılan SMS uygulaması mı. Öyleyse SMS veritabanına yazma
+     * hakkı ve sorumluluğu bizde: sistem gelen mesajı artık kendisi
+     * kaydetmiyor, gönderileni de kaydetmiyor.
+     */
+    fun isDefault(c: Context): Boolean =
+        Telephony.Sms.getDefaultSmsPackage(c) == c.packageName
+
+    /** Gelen mesajı gelen kutusuna, okunmamış olarak yazar. */
+    fun storeIn(c: Context, from: String, body: String, ts: Long) = runCatching {
+        c.contentResolver.insert(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            ContentValues().apply {
+                put(Telephony.Sms.ADDRESS, from)
+                put(Telephony.Sms.BODY, body)
+                put(Telephony.Sms.DATE, System.currentTimeMillis())
+                put(Telephony.Sms.DATE_SENT, ts)
+                put(Telephony.Sms.READ, 0)
+                put(Telephony.Sms.SEEN, 0)
+            }
+        )
+    }
+
+    /** Gönderilen mesajı gönderilenler kutusuna yazar. */
+    fun storeOut(c: Context, to: String, body: String) = runCatching {
+        c.contentResolver.insert(
+            Telephony.Sms.Sent.CONTENT_URI,
+            ContentValues().apply {
+                put(Telephony.Sms.ADDRESS, to)
+                put(Telephony.Sms.BODY, body)
+                put(Telephony.Sms.DATE, System.currentTimeMillis())
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+            }
+        )
+    }
+
+    /**
+     * Bir numaranın okunmamış mesajlarını okundu yapar. Yalnızca varsayılan
+     * SMS uygulaması yazabildiği için öyle değilken sessizce hiçbir şey
+     * yapmaz. Numara biçimi değişebildiğinden son 9 hane üzerinden eşlenir.
+     */
+    fun markRead(c: Context, addr: String) {
+        if (!isDefault(c)) return
+        val k = Chats.key(addr)
+        val numeric = k.length == 9 && k.all(Char::isDigit)
+        runCatching {
+            c.contentResolver.update(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                ContentValues().apply {
+                    put(Telephony.Sms.READ, 1)
+                    put(Telephony.Sms.SEEN, 1)
+                },
+                "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.ADDRESS} " +
+                        if (numeric) "LIKE ?" else "= ?",
+                arrayOf(if (numeric) "%$k" else addr)
+            )
+        }
+    }
 }
 
 object Contacts {

@@ -95,6 +95,18 @@ class ClientService : Service() {
          * bir iki saniye daha zil demekti; sunucu reddederse IDLE ya da nabız
          * bildirimi zaten kaldırıyor.
          */
+        /**
+         * Konuşma okundu: sayaç sıfırlanır, bildirim kalkar ve SIM'li telefona
+         * haber verilir. Komut yalnızca gerçekten okunmamış varken gider;
+         * açık konuşma her tazelemede buradan geçiyor.
+         */
+        fun read(c: Context, key: String, keepNotif: Boolean = false) {
+            if (Chats.markRead(key)) {
+                Chats.get(key)?.let { send(msg("mark_read", "addr" to it.addr)) }
+            }
+            if (!keepNotif) Notif.clearChat(c, key)
+        }
+
         fun answer(c: Context) {
             send(msg("call_answer"))
             Notif.call(c, Calls.openTitle().ifBlank { "Bilinmeyen" }, "ANSWERING")

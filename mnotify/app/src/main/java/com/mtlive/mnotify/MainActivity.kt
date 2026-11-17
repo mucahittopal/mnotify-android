@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.NotificationManager
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +19,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
@@ -631,10 +633,7 @@ fun ClientScreen(onRoleReset: () -> Unit) {
 
     // Açılan konuşma okunmuş sayılır, bildirimi de kalkar.
     LaunchedEffect(current, tick) {
-        current?.takeIf { it.isNotBlank() }?.let {
-            Chats.markRead(it)
-            Notif.clearChat(ctx, it)
-        }
+        current?.takeIf { it.isNotBlank() }?.let { ClientService.read(ctx, it) }
     }
     val missed = remember(tick) { Calls.missedCount() }
     val unread = remember(tick) { Chats.unreadTotal() }
@@ -1125,6 +1124,11 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
     var btFirst by remember { mutableStateOf(Prefs.btFirst(ctx)) }
     var scanning by remember { mutableStateOf(false) }
     var bad by remember { mutableStateOf(false) }
+    var smsDefault by remember { mutableStateOf(Sms.isDefault(ctx)) }
+    // Rol isteği sistem diyaloğu açıyor; dönüşte durumu yeniden oku.
+    val smsRole = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { smsDefault = Sms.isDefault(ctx) }
 
     if (scanning) {
         QrScanner(
@@ -1254,6 +1258,39 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                     btFirst,
                     enabled = bt
                 ) { btFirst = it }
+            }
+
+            item {
+                Section("Varsayılan SMS uygulaması")
+                Text(
+                    if (smsDefault)
+                        "MNotify bu telefonun varsayılan SMS uygulaması. Gelen ve giden " +
+                                "mesajları o kaydediyor; ikinci telefonda Okundu denince " +
+                                "burada da okundu oluyor."
+                    else
+                        "Varsayılan yapılırsa gelen ve giden mesajları MNotify kaydeder ve " +
+                                "ikinci telefonda Okundu denince bu telefonda da okundu olur. " +
+                                "Yalnızca SIM'li telefonda anlamlı.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Dikkat: MMS ve grup mesajları alınmaz, varsayılanken gelen MMS kaybolur. " +
+                            "Bu telefonda mesaj okumak için eski SMS uygulaması yine kullanılabilir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                OutlinedButton({
+                    val rm = ctx.getSystemService(RoleManager::class.java)
+                    if (!smsDefault && rm != null && rm.isRoleAvailable(RoleManager.ROLE_SMS)) {
+                        smsRole.launch(rm.createRequestRoleIntent(RoleManager.ROLE_SMS))
+                    } else {
+                        // Geri almak başka bir uygulamayı seçmekle olur; sistem ekranı.
+                        openSettings(ctx, Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                    }
+                }, Modifier.fillMaxWidth()) {
+                    Text(if (smsDefault) "Varsayılan uygulamaları aç" else "MNotify'ı varsayılan yap")
+                }
             }
 
             item {

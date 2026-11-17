@@ -1,26 +1,71 @@
 package com.mtlive.mnotify
 
+import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.IBinder
 import android.provider.Telephony
 import android.telephony.TelephonyManager
 import androidx.core.app.RemoteInput
 
+/** Gelen SMS'i istemcilere yollar; [store] ise önce SMS veritabanına yazar. */
+private fun relaySms(c: Context, i: Intent, store: Boolean) {
+    val m = Telephony.Sms.Intents.getMessagesFromIntent(i) ?: return
+    val first = m.firstOrNull() ?: return
+    val from = first.originatingAddress ?: return
+    val body = m.joinToString("") { it.messageBody ?: "" }
+    if (store) Sms.storeIn(c, from, body, first.timestampMillis)
+    Bus.push(c, msg("sms_in", "from" to from, "name" to Contacts.name(c, from), "body" to body))
+}
+
 class SmsReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (i.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val m = Telephony.Sms.Intents.getMessagesFromIntent(i) ?: return
-        val from = m.firstOrNull()?.originatingAddress ?: return
-        Bus.push(
-            c,
-            msg(
-                "sms_in",
-                "from" to from,
-                "name" to Contacts.name(c, from),
-                "body" to m.joinToString("") { it.messageBody ?: "" }
-            )
-        )
+        // Varsayılan SMS uygulamasıyken aynı mesaj SMS_DELIVER ile de geliyor;
+        // ikisini de işlemek mesajı istemciye iki kez yollardı.
+        if (Sms.isDefault(c)) return
+        relaySms(c, i, store = false)
+    }
+}
+
+/**
+ * Yalnızca varsayılan SMS uygulamasına gelen yayın. Bu durumda sistem mesajı
+ * kendisi kaydetmiyor; yazmazsak mesaj telefonda hiçbir yerde kalmaz.
+ */
+class SmsDeliverReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        if (i.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
+        relaySms(c, i, store = true)
+    }
+}
+
+/**
+ * Varsayılan SMS uygulaması olabilmek için MMS alıcısı beyan etmek zorunlu.
+ * MMS indirme ve gösterme yok; gelen MMS bildirimi burada yutulur. Ayarlardaki
+ * uyarı bunu kullanıcıya söylüyor.
+ */
+class MmsReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) = Unit
+}
+
+/**
+ * "Mesajla reddet": çağrı ekranından hazır cevap gönderme. Varsayılan SMS
+ * uygulamasının bu servisi sunması zorunlu.
+ */
+class RespondService : Service() {
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        val to = i?.data?.schemeSpecificPart?.substringBefore('?').orEmpty()
+        val body = i?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        if (to.isNotBlank() && body.isNotBlank()) runCatching {
+            Sms.manager(this).sendTextMessage(to, null, body, null, null)
+            Sms.storeOut(this, to, body)
+            Bus.push(this, msg("sms_out", "to" to to, "body" to body))
+        }
+        stopSelf(id)
+        return START_NOT_STICKY
     }
 }
 
@@ -125,7 +170,7 @@ class ReplyReceiver : BroadcastReceiver() {
 
         ClientService.send(msg("send_sms", "to" to addr, "body" to text))
         // Cevap yazan mesajı görmüştür.
-        Chats.markRead(Chats.key(addr))
+        ClientService.read(c, Chats.key(addr), keepNotif = true)
         // Sunucu sms_out ile geri bildirecek ama bildirimi hemen tazeliyoruz.
         Notif.chat(c, Chats.add(addr, "", text, true, System.currentTimeMillis()))
     }
@@ -133,8 +178,8 @@ class ReplyReceiver : BroadcastReceiver() {
 
 /**
  * Bildirimdeki "Okundu" düğmesi: konuşmayı okunmuş sayar ve bildirimi kaldırır.
- * Yalnızca bu telefondaki durum; SIM'li telefonun SMS veritabanına dokunmak
- * varsayılan SMS uygulaması olmayı gerektiriyor.
+ * SIM'li telefona da bildirilir; uygulama orada varsayılan SMS uygulamasıysa
+ * mesajlar onun SMS veritabanında da okundu olur.
  */
 class ReadReceiver : BroadcastReceiver() {
     companion object {
@@ -143,9 +188,7 @@ class ReadReceiver : BroadcastReceiver() {
 
     override fun onReceive(c: Context, i: Intent) {
         if (i.action != ACTION) return
-        val key = Chats.key(i.getStringExtra(ReplyReceiver.ADDR).orEmpty())
-        Chats.markRead(key)
-        Notif.clearChat(c, key)
+        ClientService.read(c, Chats.key(i.getStringExtra(ReplyReceiver.ADDR).orEmpty()))
     }
 }
 
