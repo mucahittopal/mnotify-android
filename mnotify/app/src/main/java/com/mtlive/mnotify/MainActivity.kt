@@ -48,10 +48,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -65,13 +68,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -95,6 +98,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -102,6 +106,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.TimeZone
 import java.util.Date
 import java.util.Locale
 
@@ -328,19 +333,28 @@ private val listBottom = PaddingValues(bottom = 88.dp)
 
 /** İsmin baş harfiyle daire. Rehber fotoğrafı istemciye gelmiyor. */
 @Composable
-private fun Avatar(name: String) {
+private fun Avatar(name: String, size: Dp = 44.dp) {
     val letter = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    // Renk isimden türüyor: aynı kişi her yerde aynı renkte, liste tek renk
+    // dairelerden oluşan bir sütun olmuyor.
+    val tone = avatarTones[(name.hashCode() and 0x7fffffff) % avatarTones.size]
     Box(
-        Modifier.size(42.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+        Modifier.size(size).background(tone.copy(alpha = 0.22f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Text(
             letter,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = tone,
+            fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.titleMedium
         )
     }
 }
+
+private val avatarTones = listOf(
+    Color(0xFF4F8DF5), Color(0xFF2FA58E), Color(0xFFE2725B), Color(0xFF9A6FD8),
+    Color(0xFFD99A2B), Color(0xFF3F9FD0), Color(0xFFD0639F), Color(0xFF63A84F)
+)
 
 // ------------------------------------------------------------- rol seçimi
 
@@ -615,6 +629,16 @@ fun ClientScreen(onRoleReset: () -> Unit) {
         current?.takeIf { it.isNotBlank() }?.let { Chats.get(it) }
     }
 
+    // Açılan konuşma okunmuş sayılır, bildirimi de kalkar.
+    LaunchedEffect(current, tick) {
+        current?.takeIf { it.isNotBlank() }?.let {
+            Chats.markRead(it)
+            Notif.clearChat(ctx, it)
+        }
+    }
+    val missed = remember(tick) { Calls.missedCount() }
+    val unread = remember(tick) { Chats.unreadTotal() }
+
     Scaffold(
         topBar = {
             if (current == null) Bar("MNotify") {
@@ -625,6 +649,22 @@ fun ClientScreen(onRoleReset: () -> Unit) {
             if (current == null) FloatingActionButton({ open = "" }) {
                 Icon(Icons.Default.Add, "Yeni mesaj")
             }
+        },
+        bottomBar = {
+            if (current == null) NavigationBar {
+                NavigationBarItem(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    icon = { Counted(unread) { Icon(Icons.Default.Email, null) } },
+                    label = { Text("Mesajlar") }
+                )
+                NavigationBarItem(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    icon = { Counted(missed) { Icon(Icons.Default.Call, null) } },
+                    label = { Text("Çağrılar") }
+                )
+            }
         }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 12.dp)) {
@@ -632,9 +672,16 @@ fun ClientScreen(onRoleReset: () -> Unit) {
                 ok = ok,
                 detail = when {
                     !ok -> ClientService.authError ?: "Bağlantı yok"
-                    status.isBlank() -> "Bağlı"
                     // Pil ve sinyal bu telefonun değil, SIM'li telefonun.
-                    else -> "SIM'li telefon  ·  $status"
+                    else -> listOf(
+                        "SIM'li telefon",
+                        when (ClientService.transport) {
+                            "bt" -> "Bluetooth"
+                            "wifi" -> "WiFi"
+                            else -> ""
+                        },
+                        status
+                    ).filter { it.isNotBlank() }.joinToString("  ·  ")
                 }
             )
             Spacer(Modifier.height(8.dp))
@@ -646,13 +693,6 @@ fun ClientScreen(onRoleReset: () -> Unit) {
                 // Sekmeye bakıldığında cevapsızlar görülmüş sayılır; yoksa rozet
                 // sonsuza dek birikiyordu.
                 LaunchedEffect(tab, tick) { if (tab == 1) Calls.markSeen() }
-                val missed = remember(tick) { Calls.missedCount() }
-                TabRow(selectedTabIndex = tab) {
-                    Tab(tab == 0, { tab = 0 }, text = { Text("Mesajlar") })
-                    Tab(tab == 1, { tab = 1 }, text = {
-                        Text(if (missed > 0) "Çağrılar ($missed)" else "Çağrılar")
-                    })
-                }
                 if (tab == 0) ChatList(remember(tick) { Chats.all() }) { open = it }
                 else CallList(remember(tick) { Calls.all() }) { open = it }
             } else {
@@ -660,6 +700,13 @@ fun ClientScreen(onRoleReset: () -> Unit) {
             }
         }
     }
+}
+
+/** Sayı sıfırdan büyükse ikonun köşesinde rozet. */
+@Composable
+private fun Counted(n: Int, icon: @Composable () -> Unit) {
+    if (n <= 0) icon()
+    else BadgedBox(badge = { Badge { Text(if (n > 99) "99+" else n.toString()) } }) { icon() }
 }
 
 /**
@@ -796,24 +843,40 @@ private fun ColumnScope.ChatList(chats: List<Chats.Chat>, onOpen: (String) -> Un
             ListItem(
                 leadingContent = { Avatar(chat.title) },
                 headlineContent = {
-                    Text(chat.title, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(
+                        chat.title,
+                        fontWeight = if (chat.unread > 0) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
                 supportingContent = {
                     chat.last?.let {
                         Text(
                             (if (it.out) "Sen: " else "") + it.body,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (chat.unread > 0) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
                 trailingContent = {
-                    chat.last?.let {
-                        Text(
-                            stamp(it.ts),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Column(horizontalAlignment = Alignment.End) {
+                        chat.last?.let {
+                            Text(
+                                stamp(it.ts),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (chat.unread > 0) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (chat.unread > 0) {
+                            Spacer(Modifier.height(4.dp))
+                            Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                                Text(if (chat.unread > 99) "99+" else chat.unread.toString())
+                            }
+                        }
                     }
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -906,15 +969,24 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
                 ListItem(
                     leadingContent = { Avatar(e.name) },
                     headlineContent = { Text(e.name) },
-                    supportingContent = { Text(e.number) },
+                    supportingContent = {
+                        Text(if (e.local) e.number + "  ·  bu telefonun rehberi" else e.number)
+                    },
                     modifier = Modifier.clickable { to = e.number }
                 )
             }
         }
     }
 
+    val lines = chat?.lines.orEmpty().toList()
     LazyColumn(Modifier.weight(1f), reverseLayout = true) {
-        items(chat?.lines.orEmpty().reversed()) { line -> Bubble(line) }
+        items(lines.size) { i ->
+            val at = lines.size - 1 - i
+            val line = lines[at]
+            // Günün ilk mesajının üstünde tarih.
+            if (at == 0 || dayOf(lines[at - 1].ts) != dayOf(line.ts)) DayChip(line.ts)
+            Bubble(line)
+        }
     }
 
     if (failed) Text(
@@ -950,6 +1022,24 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
             },
             Modifier.size(48.dp)
         ) { Icon(Icons.AutoMirrored.Filled.Send, "Gönder") }
+    }
+}
+
+/** Konuşmada gün değişimini gösteren ortalanmış etiket. */
+@Composable
+private fun DayChip(ts: Long) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            shape = CircleShape
+        ) {
+            Text(
+                dayLabel(ts),
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -1140,7 +1230,9 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                 }
                 item {
                     Text(
-                        "Rehberden ${Directory.size()} kayıt alındı.",
+                        "Rehber: ${Directory.size()} kayıt, ${Directory.localOnly()} tanesi " +
+                                "yalnızca bu telefonda kayıtlı. İki rehber birleştiriliyor; " +
+                                "numara birinde varsa isim görünür.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1262,6 +1354,21 @@ private fun stamp(ts: Long): String {
 
     return when {
         ts >= dayStart -> hhmm.format(Date(ts))
+        ts >= dayStart - 86_400_000L -> "Dün"
+        ts >= yearStart -> dayMonth.format(Date(ts))
+        else -> dayMonthYear.format(Date(ts))
+    }
+}
+
+/** Yerel takvim günü; iki mesajın aynı güne düşüp düşmediğini söyler. */
+private fun dayOf(ts: Long): Long = (ts + TimeZone.getDefault().getOffset(ts)) / 86_400_000L
+
+/** Konuşmadaki gün ayracı: Bugün, Dün ya da tarih. */
+private fun dayLabel(ts: Long): String {
+    val now = System.currentTimeMillis()
+    if (now < dayStart || now >= dayStart + 86_400_000L) refreshDay(now)
+    return when {
+        ts >= dayStart -> "Bugün"
         ts >= dayStart - 86_400_000L -> "Dün"
         ts >= yearStart -> dayMonth.format(Date(ts))
         else -> dayMonthYear.format(Date(ts))

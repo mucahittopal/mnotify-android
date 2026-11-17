@@ -36,9 +36,14 @@ object Stores {
     }
 }
 
-/** İsim yoksa numaraya, o da yoksa "Bilinmeyen"e düşer. */
+/**
+ * İsim yoksa rehbere, o da yoksa numaraya, o da yoksa "Bilinmeyen"e düşer.
+ *
+ * Rehber iki telefonun birleşimi: numara SIM'li telefonda kayıtlı değilse olay
+ * isimsiz geliyor, ama bu telefonun rehberinde olabilir. Bkz. [Directory].
+ */
 fun displayName(name: String, number: String): String =
-    name.ifBlank { number.ifBlank { "Bilinmeyen" } }
+    name.ifBlank { Directory.name(number) }.ifBlank { number.ifBlank { "Bilinmeyen" } }
 
 object Chats {
 
@@ -47,6 +52,9 @@ object Chats {
     class Chat(val addr: String) {
         var name: String = ""
         val lines = mutableListOf<Line>()
+
+        /** Bildirimi açılmış ama henüz bakılmamış gelen mesaj sayısı. */
+        var unread = 0
 
         val title: String get() = displayName(name, addr)
         val last: Line? get() = lines.lastOrNull()
@@ -94,6 +102,25 @@ object Chats {
         return chat
     }
 
+    /** Bildirim açan gelen mesaj: konuşma okunmamış sayılır. */
+    @Synchronized
+    fun bump(addr: String) {
+        map[key(addr)]?.let { it.unread++ }
+        Stores.changed()
+    }
+
+    /** Konuşma açıldı, cevap yazıldı ya da bildirimde "Okundu" denildi. */
+    @Synchronized
+    fun markRead(k: String) {
+        val c = map[k] ?: return
+        if (c.unread == 0) return
+        c.unread = 0
+        Stores.changed()
+    }
+
+    @Synchronized
+    fun unreadTotal(): Int = map.values.sumOf { it.unread }
+
     /** En son mesajı en yeni olan konuşma başta. */
     @Synchronized
     fun all(): List<Chat> = map.values.sortedByDescending { it.last?.ts ?: 0 }
@@ -119,15 +146,25 @@ object Chats {
 }
 
 /**
- * Sunucudan gelen rehberin istemcideki kopyası. Bellekte durur ve her
- * bağlantıda yeniden çekilir; kalıcı kayıt SIM'li telefonun kendi rehberi.
+ * İki telefonun rehberinin istemcideki birleşimi. Bellekte durur; SIM'li
+ * telefonunki her bağlantıda yeniden çekilir, bu telefonunki servis açılırken
+ * okunur.
  *
- * İki işe yarıyor: giden mesajlarda ve rehberde olup hiç yazışmadığımız
- * numaralarda isim göstermek, bir de yeni mesaj ekranındaki kişi seçici.
+ * Önce yalnızca sunucunun rehberi vardı: numara SIM'li telefonda kayıtlı
+ * değilse arayan "bilinmeyen" görünüyordu, oysa aynı kişi bu telefonun
+ * rehberinde kayıtlıydı. İkisi numaraya göre birleştiriliyor; aynı numara iki
+ * tarafta da varsa SIM'li telefondaki isim geçerli.
+ *
+ * İki işe yarıyor: isimsiz gelen olaylarda ve hiç yazışılmamış numaralarda
+ * isim göstermek, bir de yeni mesaj ekranındaki kişi seçici.
  */
 object Directory {
 
-    data class Entry(val name: String, val number: String)
+    /** [local]: kayıt yalnızca bu telefonun rehberinden geliyor. */
+    data class Entry(val name: String, val number: String, val local: Boolean = false)
+
+    private var remote: List<Entry> = emptyList()
+    private var mine: List<Entry> = emptyList()
 
     /**
      * Aramada kullanılan hazır alanlar. Rehber 1500 kaydı aşabildiği için
@@ -147,13 +184,28 @@ object Directory {
     // Türkçe sıralama: ç c'den, ş s'den, ı i'den sonra gelmeli.
     private val tr: Collator = Collator.getInstance(Locale("tr", "TR"))
 
+    /** SIM'li telefonun rehberi. */
     fun replace(list: List<Entry>) {
+        synchronized(this) { remote = list }
+        rebuild()
+    }
+
+    /** Bu telefonun kendi rehberi. */
+    fun setLocal(list: List<Entry>) {
+        synchronized(this) { mine = list.map { it.copy(local = true) } }
+        rebuild()
+    }
+
+    private fun rebuild() {
+        val (r, l) = synchronized(this) { remote to mine }
         // Sıralama ve ön hesap 1500 kayıtta yüzlerce ms sürebiliyor; kilit
         // altında yapılırsa arayüzdeki arama o süre boyunca donuyor. Yeni
         // tablo kilit dışında kurulup içeride yalnızca yerine takılıyor.
         val map = LinkedHashMap<String, Entry>()
         // Aynı kişinin birden fazla numarası ayrı kayıt; anahtar numaraya göre.
-        list.forEach { map[Chats.key(it.number)] = it }
+        // Önce bu telefon, sonra SIM'li telefon: çakışmada ikincisi kalır.
+        l.forEach { map[Chats.key(it.number)] = it }
+        r.forEach { map[Chats.key(it.number)] = it }
         val built = map.values
             .sortedWith { a, b -> tr.compare(a.name, b.name) }
             .map { Row(it, fold(it.name), it.number.filter(Char::isDigit), t9Words(it.name)) }
@@ -171,6 +223,10 @@ object Directory {
 
     @Synchronized
     fun size(): Int = byKey.size
+
+    /** Yalnızca bu telefonda kayıtlı olan numara sayısı. */
+    @Synchronized
+    fun localOnly(): Int = byKey.values.count { it.local }
 
     /**
      * Arama için katlama: harf büyüklüğü ve aksan farkını yutar, böylece
@@ -254,6 +310,8 @@ object Directory {
 
     @Synchronized
     fun clear() {
+        remote = emptyList()
+        mine = emptyList()
         byKey.clear()
         rows = emptyList()
         Stores.changed()

@@ -322,6 +322,37 @@ object Sms {
 }
 
 object Contacts {
+
+    /**
+     * Cihaz rehberindeki isim/numara çiftleri. Aynı kişinin her numarası ayrı
+     * kayıt. Sunucu bunu istemciye tek mesajda yolladığı için 2000 ile sınırlı;
+     * istemci de kendi rehberini aynı yoldan okuyor.
+     */
+    fun all(c: Context): List<Directory.Entry> {
+        val out = ArrayList<Directory.Entry>()
+        try {
+            c.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null, null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC LIMIT 2000"
+            )?.use {
+                while (it.moveToNext()) {
+                    val n = it.getString(0) ?: continue
+                    val p = it.getString(1) ?: continue
+                    if (n.isBlank() || p.isBlank()) continue
+                    out += Directory.Entry(n, p)
+                }
+            }
+        } catch (e: Exception) {
+            // İzin yoksa boş liste; rehbersiz de çalışılıyor.
+        }
+        return out
+    }
+
     fun name(c: Context, num: String): String {
         if (num.isBlank()) return ""
         return try {
@@ -486,6 +517,14 @@ object Notif {
         val id = Chats.notifId(Chats.key(chat.addr))
         val input = RemoteInput.Builder(ReplyReceiver.KEY).setLabel("Cevapla").build()
 
+        val read = PendingIntent.getBroadcast(
+            c, id,
+            Intent(c, ReadReceiver::class.java)
+                .setAction(ReadReceiver.ACTION)
+                .putExtra(ReplyReceiver.ADDR, chat.addr),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         // RemoteInput sonucu doldurabilsin diye PendingIntent MUTABLE olmalı.
         val reply = PendingIntent.getBroadcast(
             c, id,
@@ -513,9 +552,23 @@ object Notif {
                         .setAllowGeneratedReplies(true)
                         .build()
                 )
+                .addAction(
+                    NotificationCompat.Action.Builder(
+                        R.drawable.ic_stat_sms, "Okundu", read
+                    )
+                        .setSemanticAction(
+                            NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ
+                        )
+                        .setShowsUserInterface(false)
+                        .build()
+                )
                 .build()
         )
     }
+
+    /** Konuşmanın bildirimini kaldırır: okundu denildi ya da konuşma açıldı. */
+    fun clearChat(c: Context, key: String) =
+        c.getSystemService(NotificationManager::class.java).cancel(Chats.notifId(key))
 
     /**
      * Cevapsız çağrı bildirimi. Çağrı bildirimi çağrı bitince kapandığı için

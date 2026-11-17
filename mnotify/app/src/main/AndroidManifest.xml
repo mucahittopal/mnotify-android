@@ -105,6 +105,7 @@
         <!-- Istemcideki bildirim butonlari. Disaridan tetiklenmemeli. -->
         <receiver android:name=".CallActionReceiver" android:exported="false"/>
         <receiver android:name=".ReplyReceiver" android:exported="false"/>
+        <receiver android:name=".ReadReceiver" android:exported="false"/>
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

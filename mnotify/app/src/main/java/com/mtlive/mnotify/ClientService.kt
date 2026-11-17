@@ -149,7 +149,17 @@ class ClientService : Service() {
             ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "mn:cw")
             ?.apply { setReferenceCounted(false) }
 
+        thread { loadLocalContacts() }
         thread { loop() }
+    }
+
+    /**
+     * Bu telefonun kendi rehberi. Numara SIM'li telefonda kayıtlı değilse olay
+     * isimsiz geliyor; burada kayıtlıysa isim yine gösterilebiliyor.
+     */
+    private fun loadLocalContacts() {
+        Directory.setLocal(Contacts.all(this))
+        Chats.refreshNames()
     }
 
     /** Hotspot'a bağlıyken sunucu ağ geçididir; başka ağda router'ı gösterir. */
@@ -495,7 +505,10 @@ class ClientService : Service() {
                     o.optString("from"), o.optString("name"),
                     o.optString("body"), false, o.optLong("ts")
                 )
-                if (notifiable) Notif.chat(this, chat)
+                if (notifiable) {
+                    Chats.bump(chat.addr)
+                    Notif.chat(this, chat)
+                }
             }
 
             // Kendi gönderdiğimizin sunucudan dönen kopyası. Bildirim açmayız.
@@ -522,6 +535,8 @@ class ClientService : Service() {
                     list += Directory.Entry(e.optString("n"), e.optString("p"))
                 }
                 Directory.replace(list)
+                // Bu telefonun rehberi de arada değişmiş olabilir.
+                Directory.setLocal(Contacts.all(this))
                 // Rehber geçmişten sonra geliyor; adsız kalmış konuşmaları doldur.
                 Chats.refreshNames()
             }

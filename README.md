@@ -281,6 +281,16 @@ zil çalmanın anlamı yok — yalnızca cevapsız çağrı bildirimi düşer. K
 gelen `IDLE` ise açık çağrı kalmadıysa asılı çağrı bildirimini kaldırır;
 kuyruk bildirim açmaz ama kapatabilir.
 
+**Okundu.** Mesaj bildiriminde Cevapla'nın yanında Okundu düğmesi var:
+konuşmayı okunmuş sayar ve bildirimi kaldırır. Okunmamış sayacı yalnızca bu
+telefonda tutulur; SIM'li telefonun SMS veritabanına dokunmak varsayılan SMS
+uygulaması olmayı gerektirir.
+
+**Rehber iki telefonun birleşimi.** Numara SIM'li telefonda kayıtlı değilse
+olay isimsiz gelir; istemci kendi rehberini de okur ve ikisini numaraya göre
+birleştirir. Çakışmada SIM'li telefondaki isim geçerlidir; yalnızca bu
+telefonda kayıtlı olanlar kişi seçicide işaretlidir.
+
 ## Arayüz
 
 Material 3. Android 12+ cihazlarda sistem duvar kağıdından türetilen dinamik
@@ -463,7 +473,7 @@ Kotlin, Android bağımlılığı yok.
 ./gradlew test
 ```
 
-52 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
+55 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
 (`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
 tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama.
 

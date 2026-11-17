@@ -290,31 +290,10 @@ class ServerService : Service() {
         Bus.push(this, msg("sms_out", "to" to to, "body" to body))
     }
 
-    /**
-     * Rehberdeki isim/numara çiftleri. Aynı kişinin her numarası ayrı kayıt.
-     * Tek mesajda gittiği için 2000 ile sınırlı - tipik rehber bunun altında.
-     */
+    /** Rehber istemciye tek mesajda gidiyor. Bkz. [Contacts.all]. */
     private fun contacts(): JSONArray {
         val arr = JSONArray()
-        try {
-            contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER
-                ),
-                null, null,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC LIMIT 2000"
-            )?.use {
-                while (it.moveToNext()) {
-                    val n = it.getString(0) ?: continue
-                    val p = it.getString(1) ?: continue
-                    if (n.isBlank() || p.isBlank()) continue
-                    arr.put(JSONObject().put("n", n).put("p", p))
-                }
-            }
-        } catch (e: Exception) {
-        }
+        Contacts.all(this).forEach { arr.put(JSONObject().put("n", it.name).put("p", it.number)) }
         return arr
     }
 

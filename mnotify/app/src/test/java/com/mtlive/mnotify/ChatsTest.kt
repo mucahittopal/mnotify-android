@@ -210,4 +210,38 @@ class ChatsTest {
         assertEquals("", Directory.name("+905321234567"))
         assertEquals("Ahmet", Directory.name("+905339876543"))
     }
+
+    @Test
+    fun `iki rehber birleşiyor, çakışmada SIM'li telefonun ismi kalıyor`() {
+        Directory.setLocal(
+            listOf(
+                Directory.Entry("Yalnız Bende", "05351112233"),
+                Directory.Entry("Bendeki Ad", "05321234567")
+            )
+        )
+        Directory.replace(listOf(Directory.Entry("Sunucudaki Ad", "+905321234567")))
+
+        assertEquals("Yalnız Bende", Directory.name("+905351112233"))
+        assertEquals("Sunucudaki Ad", Directory.name("05321234567"))
+        assertEquals(2, Directory.size())
+        assertEquals(1, Directory.localOnly())
+    }
+
+    @Test
+    fun `isimsiz gelen numara bu telefonun rehberinden adlandırılıyor`() {
+        Directory.setLocal(listOf(Directory.Entry("Yalnız Bende", "05351112233")))
+        assertEquals("Yalnız Bende", displayName("", "+905351112233"))
+        assertEquals("+905550000000", displayName("", "+905550000000"))
+    }
+
+    @Test
+    fun `okunmamış sayacı okundu denince sıfırlanıyor`() {
+        Chats.add("+905321234567", "", "selam", false, 1000L)
+        Chats.bump("+905321234567")
+        Chats.bump("+905321234567")
+        assertEquals(2, Chats.unreadTotal())
+
+        Chats.markRead(Chats.key("05321234567"))
+        assertEquals(0, Chats.unreadTotal())
+    }
 }

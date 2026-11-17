@@ -124,8 +124,28 @@ class ReplyReceiver : BroadcastReceiver() {
         }
 
         ClientService.send(msg("send_sms", "to" to addr, "body" to text))
+        // Cevap yazan mesajı görmüştür.
+        Chats.markRead(Chats.key(addr))
         // Sunucu sms_out ile geri bildirecek ama bildirimi hemen tazeliyoruz.
         Notif.chat(c, Chats.add(addr, "", text, true, System.currentTimeMillis()))
+    }
+}
+
+/**
+ * Bildirimdeki "Okundu" düğmesi: konuşmayı okunmuş sayar ve bildirimi kaldırır.
+ * Yalnızca bu telefondaki durum; SIM'li telefonun SMS veritabanına dokunmak
+ * varsayılan SMS uygulaması olmayı gerektiriyor.
+ */
+class ReadReceiver : BroadcastReceiver() {
+    companion object {
+        const val ACTION = "com.mtlive.mnotify.READ"
+    }
+
+    override fun onReceive(c: Context, i: Intent) {
+        if (i.action != ACTION) return
+        val key = Chats.key(i.getStringExtra(ReplyReceiver.ADDR).orEmpty())
+        Chats.markRead(key)
+        Notif.clearChat(c, key)
     }
 }
 
