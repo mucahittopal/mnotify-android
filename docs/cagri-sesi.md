@@ -15,6 +15,11 @@ Android 10 LG G7'de). Bu belge, öyle bir cihaz çıktığında hızlı uygulama
 - **LG G7 (Android 10) bunu yapamaz.** API'ler yok, çağrı sesi aygıtlarına
   erişim yok.
 - **Samsung'un uygulamasından alınacak bir şey yok** (aşağıda, ters mühendislik).
+- Root'lu yol ayrı ve gerçek: açık kaynak [TosbiSim](https://github.com/Mert-Eren-Karabulut/tosbisim)
+  Qualcomm'da ALSA mikseri üzerinden (`MultiMedia1 Mixer VOC_REC_DL` ile
+  karşı tarafın sesi, `Incall_Music Audio Mixer` ile çağrıya ses) çalışıyor;
+  Android 11+ ve açılabilir bootloader istiyor, LG G7 ikisinde de dışarıda.
+  Host kodu GPLv3: buraya kopyalanmamalı, yalnızca yöntem ve mikser adları referans.
 - Yol: SIM'li telefonda bir **Shizuku UserService** (shell uid 2000) çağrı
   sesini yakalar ve çağrıya ses verir; MNotify protokolüne bir ses akışı
   kanalı eklenir; karşı telefon sesi hoparlörden çalar ve mikrofonu geri yollar.

@@ -53,9 +53,11 @@ class CallActivity : ComponentActivity() {
                 // Kimlik canlı okunuyor: RINGING önce numarasız geliyor, adı
                 // taşıyan kopya birkaç milisaniye sonra.
                 var who by remember { mutableStateOf(title()) }
+                var sim by remember { mutableStateOf(ClientService.simLabel(Calls.openSim())) }
                 LaunchedEffect(Unit) {
                     while (Calls.ringing()) {
                         who = title()
+                        sim = ClientService.simLabel(Calls.openSim())
                         delay(300)
                     }
                     finish()
@@ -80,6 +82,12 @@ class CallActivity : ComponentActivity() {
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center
                             )
+                            // Çift SIM'de hangi hatta geldiği.
+                            if (sim.isNotBlank()) Text(
+                                sim,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             Spacer(Modifier.height(12.dp))
                             // Çağrı diğer telefonda açılır, ses bu cihaza gelmez.
                             Text(
@@ -96,6 +104,8 @@ class CallActivity : ComponentActivity() {
                         ) {
                             OutlinedButton(
                                 {
+                                    // Reddedilen çağrı cevapsız sayılmasın.
+                                    Calls.rejectOpen()
                                     ClientService.send(msg("call_hangup"))
                                     Notif.clearCall(this@CallActivity)
                                     finish()

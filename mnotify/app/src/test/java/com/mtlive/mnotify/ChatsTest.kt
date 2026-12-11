@@ -244,4 +244,22 @@ class ChatsTest {
         Chats.markRead(Chats.key("05321234567"))
         assertEquals(0, Chats.unreadTotal())
     }
+
+    @Test
+    fun `konuşmanın son hattı cevap için hatırlanıyor`() {
+        Chats.add("+905321234567", "", "selam", false, 1000L, sim = 1)
+        Chats.add("+905321234567", "", "naber", false, 2000L)
+        assertEquals(1, Chats.get(Chats.key("+905321234567"))!!.lastSim)
+    }
+
+    @Test
+    fun `hatsız kopya sonradan gelen hat bilgisiyle tamamlanıyor`() {
+        // Ekrandan gönderilen mesaj anında hatsız ekleniyor, sunucudan dönen
+        // sms_out hattı taşıyor; ikinci satır açılmamalı, ilki hat almalı.
+        Chats.add("+905321234567", "", "geliyorum", true, 1000L)
+        Chats.add("+905321234567", "", "geliyorum", true, 1500L, sim = 0)
+        val c = Chats.get(Chats.key("+905321234567"))!!
+        assertEquals(1, c.lines.size)
+        assertEquals(0, c.lines[0].sim)
+    }
 }

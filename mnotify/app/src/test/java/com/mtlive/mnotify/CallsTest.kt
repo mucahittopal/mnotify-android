@@ -164,4 +164,95 @@ class CallsTest {
         assertEquals("+905321234567", sonuc[0].number)
         assertEquals(1000L, sonuc[0].ts)
     }
+
+    // ---------------------------------------------------- çağrı kaydı sonuçları
+
+    private val num = "+905321234567"
+
+    private fun sonuc(type: Int, dur: Int, date: Long, number: String = num, sim: Int = -1) =
+        Calls.Result(number, "", date, type, dur, sim)
+
+    @Test
+    fun `burada reddedilen çağrı cevapsız sayılmıyor`() {
+        Calls.onState("RINGING", num, "", 1000L)
+        Calls.rejectOpen()
+        val e = Calls.onState("IDLE", "", "", 4000L)
+        assertEquals(Calls.Kind.REDDEDILDI, e?.kind)
+        assertEquals(0, Calls.missedCount())
+    }
+
+    @Test
+    fun `kayıt cevapsız sanılanı reddedilmiş yapıyor`() {
+        Calls.onState("RINGING", num, "", 1000L)
+        Calls.onState("IDLE", "", "", 4000L)
+        assertEquals(1, Calls.missedCount())
+
+        val (once, sonra) = Calls.onResult(sonuc(Calls.T_REJECTED, 0, 800L))!!
+        assertEquals(Calls.Kind.CEVAPSIZ, once?.kind)
+        assertEquals(Calls.Kind.REDDEDILDI, sonra.kind)
+        assertEquals(0, Calls.missedCount())
+        assertEquals(1, Calls.all().size)
+    }
+
+    @Test
+    fun `cevaplanan çağrının süresi kayıttan geliyor`() {
+        Calls.onState("RINGING", num, "", 1000L)
+        Calls.onState("OFFHOOK", "", "", 3000L)
+        Calls.onState("IDLE", "", "", 60_000L)
+        Calls.onResult(sonuc(Calls.T_INCOMING, 57, 900L))
+        val e = Calls.all().single()
+        assertEquals(Calls.Kind.GELEN, e.kind)
+        assertEquals(57, e.dur)
+    }
+
+    @Test
+    fun `açılmayan giden çağrı cevaplanmadı notu alıyor`() {
+        Calls.onState("DIALING", num, "", 1000L)
+        Calls.onState("OFFHOOK", "", "", 1500L)
+        Calls.onState("IDLE", "", "", 30_000L)
+        Calls.onResult(sonuc(Calls.T_OUTGOING, 0, 1100L))
+        val e = Calls.all().single()
+        assertEquals(Calls.Kind.GIDEN, e.kind)
+        assertEquals("Cevaplanmadı", e.note)
+    }
+
+    @Test
+    fun `çağrı bitmeden gelen sonuç kapanışta uygulanıyor`() {
+        Calls.onState("RINGING", num, "", 1000L)
+        assertNull(Calls.onResult(sonuc(Calls.T_REJECTED, 0, 900L)))
+        val e = Calls.onState("IDLE", "", "", 4000L)
+        assertEquals(Calls.Kind.REDDEDILDI, e?.kind)
+        assertEquals(1, Calls.all().size)
+    }
+
+    @Test
+    fun `olayı kaybolmuş çağrı kayıttan ekleniyor ve tekrar eklenmiyor`() {
+        Calls.onResult(sonuc(Calls.T_MISSED, 0, 5000L))
+        Calls.onResult(sonuc(Calls.T_MISSED, 0, 5000L))
+        val e = Calls.all().single()
+        assertEquals(Calls.Kind.CEVAPSIZ, e.kind)
+        assertEquals(num, e.number)
+    }
+
+    @Test
+    fun `başka numaranın kaydı eşleşmiyor`() {
+        Calls.onState("RINGING", num, "", 1000L)
+        Calls.onState("IDLE", "", "", 4000L)
+        Calls.onResult(sonuc(Calls.T_INCOMING, 10, 1000L, number = "+905559998877"))
+        assertEquals(2, Calls.all().size)
+        assertEquals(Calls.Kind.CEVAPSIZ, Calls.all().first { it.number == num }.kind)
+    }
+
+    @Test
+    fun `SIM yuvası olaydan ve kayıttan taşınıyor`() {
+        Calls.onState("RINGING", "", "", 1000L, sim = 1)
+        Calls.onState("RINGING", num, "", 1000L)
+        assertEquals(1, Calls.openSim())
+        val e = Calls.onState("IDLE", "", "", 4000L)
+        assertEquals(1, e?.sim)
+
+        // Kayıt yuvayı bilmiyorsa (-1) olaydaki kalır.
+        Calls.onResult(sonuc(Calls.T_MISSED, 0, 900L))
+        assertEquals(1, Calls.all().single().sim)
+    }
 }

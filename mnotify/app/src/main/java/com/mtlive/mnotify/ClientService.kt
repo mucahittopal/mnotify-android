@@ -77,6 +77,24 @@ class ClientService : Service() {
         @Volatile
         var serverStatus: JSONObject? = null
 
+        /**
+         * SIM'li telefondaki hatlar. İkiden azsa arayüz hat seçici göstermez
+         * ve komutlara hat eklenmez. Bağlantı kopunca son bilinen kalıyor.
+         */
+        @Volatile
+        var sims: List<SimInfo> = emptyList()
+
+        /** SIM'li telefondaki uygulamanın SHA-256'sı; eski sürüm bildirmiyor. */
+        @Volatile
+        var peerApp = ""
+
+        /** "SIM 2 · Turkcell"; tek SIM'de ya da yuva bilinmiyorsa boş. */
+        fun simLabel(slot: Int): String {
+            if (slot < 0 || sims.size < 2) return ""
+            val s = sims.firstOrNull { it.slot == slot } ?: return "SIM ${slot + 1}"
+            return if (s.label == "SIM ${slot + 1}") s.label else "SIM ${slot + 1} · ${s.label}"
+        }
+
         /** "%72+ - sinyal 3/4" gibi kısa ozet, durum yoksa boş. */
         fun statusLine(): String {
             val s = serverStatus ?: return ""
@@ -127,6 +145,24 @@ class ClientService : Service() {
             }
             return true
         }
+
+        /**
+         * Çağıranın thread'inde, sırayla yazar. [send] her mesaj için ayrı
+         * thread açtığından sırayı korumuyor; APK parçaları gibi sıralı
+         * akışlar için bu. Ağ işi: ana thread'de çağrılmamalı.
+         */
+        fun sendNow(o: JSONObject): Boolean {
+            val w = out ?: return false
+            return try {
+                synchronized(w) {
+                    w.println(o.toString())
+                    w.flush()
+                    !w.checkError()
+                }
+            } catch (e: Exception) {
+                false
+            }
+        }
     }
 
     @Volatile
@@ -137,6 +173,11 @@ class ClientService : Service() {
     // Bluetooth menzil dışındayken boşuna denememek için geri çekilme sayacı.
     private var btFails = 0
     private var btSkipUntil = 0L
+
+    // BLE taraması da sınırlı: Android 30 saniyede beşten fazla taramayı
+    // sessizce boş döndürüyor. Bulunamazsa bir süre hiç denenmiyor.
+    private var bleFails = 0
+    private var bleSkipUntil = 0L
 
     // WiFi oturumu sürerken Bluetooth tutarsa yeni bağlantı buradan alınır.
     private val upgrade = AtomicReference<Link?>()
@@ -149,6 +190,7 @@ class ClientService : Service() {
         super.onCreate()
         Notif.init(this)
         startForeground(2, Notif.ongoing(this, "MNotify istemci", "Bağlanıyor"))
+        Diag.log("istemci", "başladı, bt=${Prefs.bluetooth(this)} önceBt=${Prefs.btFirst(this)} ble=${Prefs.ble(this)}")
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mn:c")
             .apply { acquire() }
@@ -191,12 +233,24 @@ class ClientService : Service() {
             val link = upgrade.getAndSet(null) ?: connect()
 
             if (link != null) {
+                val started = System.currentTimeMillis()
+                var why = "kapandı"
                 try {
-                    if (handshake(link)) session(link) else wait = 15000L
+                    if (handshake(link)) why = session(link) else {
+                        wait = 15000L
+                        Diag.throttled("auth:$authError", "istemci", "el sıkışma olmadı (${link.kind}): ${authError ?: "cevap yok"}", 60_000)
+                    }
                 } catch (e: Exception) {
+                    why = e.javaClass.simpleName
                 } finally {
                     link.close()
                 }
+                if (connected) Diag.log(
+                    "istemci",
+                    "koptu (${link.kind}), ${(System.currentTimeMillis() - started) / 1000} sn: $why"
+                )
+            } else {
+                Diag.throttled("noconn", "istemci", "hiçbir yoldan bağlanılamadı", 15 * 60_000L)
             }
 
             connected = false
@@ -220,6 +274,18 @@ class ClientService : Service() {
      * başarısızlıktan sonra bir süre atlanıp WiFi'a geçiliyor.
      */
     private fun connect(): Link? {
+        // Deneysel BLE açıkken önce o: amaç onun gerçekten tutup tutmadığını görmek.
+        if (Prefs.ble(this) && System.currentTimeMillis() >= bleSkipUntil) {
+            Ble.connect(this) { running }?.let {
+                bleFails = 0
+                return it
+            }
+            if (++bleFails >= 2) {
+                bleSkipUntil = System.currentTimeMillis() + 5 * 60_000L
+                bleFails = 0
+            }
+        }
+
         val btOn = Prefs.bluetooth(this)
         val btFirst = btOn && Prefs.btFirst(this) &&
                 System.currentTimeMillis() >= btSkipUntil
@@ -371,8 +437,11 @@ class ClientService : Service() {
         }
     }
 
-    /** El sıkışma bittikten sonraki asıl oturum. Bağlantı kopana kadar bloklar. */
-    private fun session(link: Link) {
+    /**
+     * El sıkışma bittikten sonraki asıl oturum. Bağlantı kopana kadar bloklar;
+     * kopma sebebini tanı günlüğü için döner.
+     */
+    private fun session(link: Link): String {
         syncWifiLock(link.kind == "wifi")
         out = link.writer
         connected = true
@@ -381,6 +450,8 @@ class ClientService : Service() {
         peer = link.label
         refreshNotif()
         onEvent?.invoke(msg("_state", "ok" to true))
+        Diag.log("istemci", "bağlandı (${link.kind}) ${link.label}, karşı sürüm ${peerApp.take(8).ifBlank { "eski" }}")
+        ApkShare.peerConnected(this, peerApp)
 
         // Önce bağlı olmadığımız sürede birikenler, sonra SMS geçmişi, sonra rehber.
         send(msg("resume", "since" to Prefs.seq(this)))
@@ -406,12 +477,25 @@ class ClientService : Service() {
                     link.reader.readLine()
                 } catch (e: Exception) {
                     // Zaman aşımı da dahil: bu bağlantı ölü, dışarıda yeniden kurulur.
-                    null
-                } ?: break
+                    return e.javaClass.simpleName
+                } ?: return "karşı taraf kapattı"
 
                 link.timeout(IDLE_MS)
-                if (l.isNotBlank()) dispatch(JSONObject(l))
+                if (l.isBlank()) continue
+                val o = try {
+                    JSONObject(l)
+                } catch (e: Exception) {
+                    // İçeriği (belki bir SMS) yazmadan.
+                    Diag.err("istemci", "çözülemeyen satır", e, withMessage = false)
+                    continue
+                }
+                try {
+                    dispatch(o, link.kind)
+                } catch (e: Exception) {
+                    Diag.err("istemci", "olay işlenemedi: ${o.optString("t")}", e, withMessage = false)
+                }
             }
+            return "servis durdu"
         } finally {
             probe?.interrupt()
         }
@@ -462,7 +546,9 @@ class ClientService : Service() {
                 "v" to PROTO,
                 // Sunucuda birden fazla istemci olabilir, ayırt edilebilsinler.
                 "name" to Build.MODEL,
-                "mac" to Auth.mac(key, hello.optString("nonce"))
+                "mac" to Auth.mac(key, hello.optString("nonce")),
+                // Sürüm kimliği: sunucu ekranında ve güncelleme aktarımında.
+                "app" to ApkShare.sha(this)
             ).toString()
         )
         w.flush()
@@ -479,6 +565,7 @@ class ClientService : Service() {
 
         // Sunucu yeniden kurulduysa günlüğü sıfırdan başlıyor; biz ilerideysek geri sar.
         if (reply.optLong("seq") < Prefs.seq(this)) Prefs.setSeq(this, 0)
+        peerApp = reply.optString("app")
 
         return true
     }
@@ -488,7 +575,7 @@ class ClientService : Service() {
         listOf("Bağlı - $peer", statusLine()).filter { it.isNotBlank() }.joinToString(" - ")
     )
 
-    private fun dispatch(o: JSONObject) {
+    private fun dispatch(o: JSONObject, kind: String) {
         // Günlükten gelen her olayın sıra numarası var; nerede kaldığımızı buradan biliyoruz.
         o.optLong("seq").takeIf { it > 0 }?.let { Prefs.setSeq(this, it) }
 
@@ -515,7 +602,7 @@ class ClientService : Service() {
             "sms_in" -> {
                 val chat = Chats.add(
                     o.optString("from"), o.optString("name"),
-                    o.optString("body"), false, o.optLong("ts")
+                    o.optString("body"), false, o.optLong("ts"), o.optInt("sim", -1)
                 )
                 if (notifiable) {
                     Chats.bump(chat.addr)
@@ -525,7 +612,7 @@ class ClientService : Service() {
 
             // Kendi gönderdiğimizin sunucudan dönen kopyası. Bildirim açmayız.
             "sms_out" -> Chats.add(
-                o.optString("to"), "", o.optString("body"), true, o.optLong("ts")
+                o.optString("to"), "", o.optString("body"), true, o.optLong("ts"), o.optInt("sim", -1)
             )
 
             // Bağlantı kurulunca gelen SMS geçmişi. Bildirim açmaz, sadece doldurur.
@@ -534,7 +621,8 @@ class ClientService : Service() {
                     val e = a.optJSONObject(i) ?: continue
                     Chats.add(
                         e.optString("addr"), e.optString("name"),
-                        e.optString("body"), e.optBoolean("out"), e.optLong("ts")
+                        e.optString("body"), e.optBoolean("out"), e.optLong("ts"),
+                        e.optInt("sim", -1)
                     )
                 }
             }
@@ -553,8 +641,30 @@ class ClientService : Service() {
                 Chats.refreshNames()
             }
 
+            "sims" -> o.optJSONArray("items")?.let { a ->
+                val list = ArrayList<SimInfo>(a.length())
+                for (i in 0 until a.length()) {
+                    val e = a.optJSONObject(i) ?: continue
+                    list += SimInfo(e.optInt("slot"), -1, e.optString("label"))
+                }
+                sims = list
+                Stores.changed()
+            }
+
             "error" -> Notif.alert(this, "MNotify hatası", o.optString("detail"))
             "call" -> onCall(o, replay, notifiable)
+            "call_result" -> onCallResult(o, notifiable)
+
+            // Güncelleme aktarımı; iki yönde de aynı. Bkz. ApkShare.
+            "apk_offer" -> ApkShare.onOffer(this, o, kind) { sendNow(it) }
+            "apk_want" -> ApkShare.onWant(this, o) { sendNow(it) }
+            "apk_chunk" -> ApkShare.onChunk(this, o)
+            "apk_end" -> ApkShare.onEnd(this, o)
+            "apk_state" -> ApkShare.onState(this, o)
+
+            // Sunucu bu telefonun raporunu istiyor; logcat okumak saniyeler sürebilir.
+            "diag_req" -> thread { sendNow(msg("diag", "text" to Diag.report(this))) }
+            "diag" -> Diag.received(o)
         }
         onEvent?.invoke(o)
     }
@@ -570,7 +680,8 @@ class ClientService : Service() {
         val number = o.optString("number")
         val name = o.optString("name")
 
-        val finished = Calls.onState(state, number, name, o.optLong("ts"))
+        val sim = o.optInt("sim", -1)
+        val finished = Calls.onState(state, number, name, o.optLong("ts"), sim)
         // Cevapsız çağrı bildirimi kaçırılmış olanı da kapsar; zil ise yalnızca
         // canlı çağrıda çalar - bitmiş bir çağrı için zil çalmanın anlamı yok.
         if (notifiable && finished?.kind == Calls.Kind.CEVAPSIZ) Notif.missedCall(this, finished)
@@ -590,7 +701,25 @@ class ClientService : Service() {
         // aksi halde çağrı cevaplandığında bildirim "Bilinmeyen"e dönüyordu.
         val who = if (name.isNotBlank() || number.isNotBlank()) displayName(name, number)
         else Calls.openTitle().ifBlank { "Bilinmeyen" }
-        Notif.call(this, who, state)
+        Notif.call(this, who, state, simLabel(if (sim >= 0) sim else Calls.openSim()))
+    }
+
+    /**
+     * SIM'li telefonun çağrı kaydından gelen kesin sonuç. Cevapsız sanılıp
+     * aslında reddedilen (ya da başka cihazda cevaplanan) çağrının bildirimi
+     * kalkar; olayları hiç gelmemiş bir cevapsız çağrı varsa bildirimi açılır.
+     */
+    private fun onCallResult(o: JSONObject, notifiable: Boolean) {
+        val r = Calls.Result(
+            o.optString("number"), o.optString("name"), o.optLong("date"),
+            o.optInt("type"), o.optInt("dur"), o.optInt("sim", -1)
+        )
+        val (before, after) = Calls.onResult(r) ?: return
+        if (before?.kind == Calls.Kind.CEVAPSIZ && after.kind != Calls.Kind.CEVAPSIZ) {
+            Notif.clearMissed(this, after.number)
+        } else if (notifiable && after.kind == Calls.Kind.CEVAPSIZ && before?.kind != Calls.Kind.CEVAPSIZ) {
+            Notif.missedCall(this, after)
+        }
     }
 
     /**

@@ -47,7 +47,8 @@ fun displayName(name: String, number: String): String =
 
 object Chats {
 
-    data class Line(val body: String, val out: Boolean, val ts: Long)
+    /** [sim]: mesajın geldiği ya da gittiği SIM yuvası; tek SIM'de ya da bilinmiyorsa -1. */
+    data class Line(val body: String, val out: Boolean, val ts: Long, val sim: Int = -1)
 
     class Chat(val addr: String) {
         var name: String = ""
@@ -58,6 +59,15 @@ object Chats {
 
         val title: String get() = displayName(name, addr)
         val last: Line? get() = lines.lastOrNull()
+
+        /**
+         * Konuşmanın en son kullandığı hat. Cevap varsayılan olarak buradan
+         * gider: iş hattına gelen mesaja kişisel hattan cevap gitmesin.
+         */
+        val lastSim: Int get() = lines.lastOrNull { it.sim >= 0 }?.sim ?: -1
+
+        /** En yeni gelen mesaj; bildirimdeki "Kodu kopyala" buna bakıyor. */
+        val lastIn: Line? get() = lines.lastOrNull { !it.out }
     }
 
     private val map = LinkedHashMap<String, Chat>()
@@ -80,7 +90,7 @@ object Chats {
     private fun slot(k: String): Int = (k.hashCode() % 1000 + 1000) % 1000
 
     @Synchronized
-    fun add(addr: String, name: String, body: String, out: Boolean, ts: Long): Chat {
+    fun add(addr: String, name: String, body: String, out: Boolean, ts: Long, sim: Int = -1): Chat {
         val k = key(addr)
         val chat = map.getOrPut(k) { Chat(addr) }
         // Olaydaki isim en güncel kaynak. Rehber yalnızca boşluğu doldurur,
@@ -91,12 +101,17 @@ object Chats {
         }
 
         // Aynı metin, aynı yön ve yakın zaman -> iki kaynaktan gelen tek mesaj.
-        val dup = chat.lines.any {
+        val dup = chat.lines.indexOfFirst {
             it.out == out && it.body == body && kotlin.math.abs(it.ts - ts) < 60_000
         }
-        if (!dup) {
-            chat.lines.add(Line(body, out, ts))
+        if (dup < 0) {
+            chat.lines.add(Line(body, out, ts, sim))
             chat.lines.sortBy { it.ts }
+            Stores.changed()
+        } else if (sim >= 0 && chat.lines[dup].sim < 0) {
+            // Aynı mesajın hat bilgisi taşımayan kopyası önce gelmiş olabilir:
+            // ekrandan anında eklenen giden mesaj ya da eski sunucudan geçmiş.
+            chat.lines[dup] = chat.lines[dup].copy(sim = sim)
             Stores.changed()
         }
         return chat
@@ -332,17 +347,64 @@ object Directory {
  */
 object Calls {
 
-    enum class Kind { GELEN, CEVAPSIZ, GIDEN }
+    /**
+     * REDDEDILDI cevapsız sayılmaz: kullanıcı çağrıyı görüp kapatmış, rozet ve
+     * "Cevapsız çağrı" bildirimi onun için değil.
+     */
+    enum class Kind { GELEN, CEVAPSIZ, GIDEN, REDDEDILDI }
 
-    data class Entry(val number: String, val name: String, val ts: Long, val kind: Kind) {
+    data class Entry(
+        val number: String,
+        val name: String,
+        val ts: Long,
+        val kind: Kind,
+        /** Görüşme süresi (saniye); -1: sunucunun çağrı kaydından henüz gelmedi. */
+        val dur: Int = -1,
+        /** SIM yuvası; tek SIM'de ya da bilinmiyorsa -1. */
+        val sim: Int = -1,
+        /** Kayıttan gelen ek bilgi: "Cevaplanmadı", "Engellendi", "Sesli mesaj". */
+        val note: String = ""
+    ) {
         val title: String get() = displayName(name, number)
     }
+
+    /**
+     * SIM'li telefonun çağrı kaydındaki bir satır. Durum olayları (RINGING,
+     * OFFHOOK, IDLE) çağrının nasıl bittiğini söylemiyor; reddedilen ve
+     * cevapsız kalan ikisi de "RINGING sonra IDLE". Kayıt söylüyor.
+     *
+     * [type] Android'in CallLog.Calls.TYPE değeri, [dur] saniye.
+     */
+    data class Result(
+        val number: String,
+        val name: String,
+        val date: Long,
+        val type: Int,
+        val dur: Int,
+        val sim: Int = -1
+    )
+
+    // CallLog.Calls.*_TYPE. Bu dosya saf Kotlin kalsın diye kopyalandı.
+    const val T_INCOMING = 1
+    const val T_OUTGOING = 2
+    const val T_MISSED = 3
+    const val T_VOICEMAIL = 4
+    const val T_REJECTED = 5
+    const val T_BLOCKED = 6
+    const val T_ANSWERED_EXTERNALLY = 7
 
     /** Süren çağrı. Bitince (IDLE) sonuçlandırılıp listeye yazılıyor. */
     private class Open(val kind: Kind, val ts: Long) {
         var number = ""
         var name = ""
         var answered = false
+
+        /** Bu telefondan Reddet'e basıldı; cevapsız değil reddedilmiş sayılır. */
+        var rejected = false
+        var sim = -1
+
+        /** Çağrı kaydı çağrı kapanmadan geldiyse kapanışta uygulanır. */
+        var result: Result? = null
     }
 
     private val list = mutableListOf<Entry>()
@@ -356,7 +418,7 @@ object Calls {
      * böylece çağıran taraf cevapsız çağrı için bildirim açabilir.
      */
     @Synchronized
-    fun onState(state: String, number: String, name: String, ts: Long): Entry? {
+    fun onState(state: String, number: String, name: String, ts: Long, sim: Int = -1): Entry? {
         val o = open
         when (state) {
             "RINGING", "DIALING" -> {
@@ -366,6 +428,7 @@ object Calls {
                 // Numarasız kopya önce gelebiliyor; dolusunu kaçırma.
                 if (number.isNotBlank()) cur.number = number
                 if (name.isNotBlank()) cur.name = name
+                if (sim >= 0) cur.sim = sim
             }
 
             "OFFHOOK" -> {
@@ -378,31 +441,128 @@ object Calls {
                 cur.answered = true
                 if (number.isNotBlank()) cur.number = number
                 if (name.isNotBlank()) cur.name = name
+                if (sim >= 0) cur.sim = sim
             }
 
             "IDLE" -> {
                 val cur = o ?: return null
                 open = null
 
-                // Cevaplanmamış gelen çağrı cevapsızdır; gidende cevaplanma bunu değiştirmez.
-                val kind = if (cur.kind == Kind.GELEN && !cur.answered) Kind.CEVAPSIZ else cur.kind
-                val e = Entry(
+                // Cevaplanmamış gelen çağrı cevapsızdır, burada reddedilmişse
+                // reddedilmiştir; gidende cevaplanma bunu değiştirmez.
+                val kind = when {
+                    cur.kind != Kind.GELEN || cur.answered -> cur.kind
+                    cur.rejected -> Kind.REDDEDILDI
+                    else -> Kind.CEVAPSIZ
+                }
+                var e = Entry(
                     cur.number,
                     cur.name.ifBlank { Directory.name(cur.number) },
                     cur.ts,
-                    kind
+                    kind,
+                    sim = cur.sim
                 )
-
-                // Liste zaten yeniden eskiye sıralı; yerini bulup araya ekliyoruz.
-                val at = list.indexOfFirst { it.ts <= e.ts }
-                list.add(if (at < 0) list.size else at, e)
-                if (list.size > 200) list.subList(200, list.size).clear()
-                Stores.changed()
+                cur.result?.let { e = refine(e, it) }
+                insert(e)
                 return e
             }
         }
         return null
     }
+
+    /** Liste yeniden eskiye sıralı; yerini bulup araya ekler, 200'de keser. */
+    private fun insert(e: Entry) {
+        val at = list.indexOfFirst { it.ts <= e.ts }
+        list.add(if (at < 0) list.size else at, e)
+        if (list.size > 200) list.subList(200, list.size).clear()
+        Stores.changed()
+    }
+
+    /**
+     * Sunucunun çağrı kaydından gelen kesin sonuç. Eşleşen girişi günceller;
+     * eşleşen yoksa (olaylar kaybolmuş ya da kuyruktan düşmüş) yeni giriş
+     * açar. Çağrı hâlâ açıksa sonuç bekletilir, kapanışta uygulanır.
+     *
+     * Dönen çift (önceki, sonraki): çağıran taraf cevapsız sanılıp sonradan
+     * reddedildiği anlaşılan çağrının bildirimini kaldırabilsin. Bekletildiyse null.
+     * Aynı sonuç iki kez gelirse (kuyruk tekrarı) ikincisi aynı girişi bulur,
+     * yani işlem tekrarlanabilir.
+     */
+    @Synchronized
+    fun onResult(r: Result): Pair<Entry?, Entry>? {
+        open?.let { o ->
+            if (sameCall(o.number, o.ts, r)) {
+                o.result = r
+                return null
+            }
+        }
+        val at = list.indices
+            .filter { sameCall(list[it].number, list[it].ts, r) }
+            .minByOrNull { kotlin.math.abs(list[it].ts - r.date) }
+        if (at != null) {
+            val before = list[at]
+            val after = refine(before, r)
+            if (after != before) {
+                list[at] = after
+                Stores.changed()
+            }
+            return before to after
+        }
+        val fresh = refine(
+            Entry(r.number, r.name.ifBlank { Directory.name(r.number) }, r.date, Kind.GELEN),
+            r
+        )
+        insert(fresh)
+        return null to fresh
+    }
+
+    /**
+     * Kayıttaki zaman çağrının açıldığı an, olaydaki zaman yayının geldiği an;
+     * arada bir iki saniye olur. Numara gizliyse yalnızca zaman yakınlığına bakılır.
+     */
+    private fun sameCall(number: String, ts: Long, r: Result): Boolean {
+        val gap = kotlin.math.abs(ts - r.date)
+        if (gap > 60_000) return false
+        if (number.isBlank() || r.number.isBlank()) return gap <= 15_000
+        return Chats.key(number) == Chats.key(r.number)
+    }
+
+    private fun refine(e: Entry, r: Result): Entry {
+        val kind = when (r.type) {
+            T_INCOMING, T_VOICEMAIL, T_ANSWERED_EXTERNALLY -> Kind.GELEN
+            T_OUTGOING -> Kind.GIDEN
+            T_MISSED -> Kind.CEVAPSIZ
+            T_REJECTED, T_BLOCKED -> Kind.REDDEDILDI
+            // Üreticiye özel türler: olaylardan çıkarılan yön geçerli kalsın.
+            else -> e.kind
+        }
+        val note = when (r.type) {
+            // Meşgul, çalıp açılmadı ya da arayan vazgeçti: kayıt bunları ayırmıyor.
+            T_OUTGOING -> if (r.dur <= 0) "Cevaplanmadı" else ""
+            T_VOICEMAIL -> "Sesli mesaj"
+            T_BLOCKED -> "Engellendi"
+            T_ANSWERED_EXTERNALLY -> "Başka cihazda cevaplandı"
+            else -> ""
+        }
+        return e.copy(
+            number = e.number.ifBlank { r.number },
+            name = e.name.ifBlank { r.name },
+            kind = kind,
+            dur = r.dur,
+            sim = if (r.sim >= 0) r.sim else e.sim,
+            note = note
+        )
+    }
+
+    /** Bu telefondan Reddet'e basıldı. Çağrı kapanınca cevapsız değil reddedilmiş sayılır. */
+    @Synchronized
+    fun rejectOpen() {
+        open?.let { if (it.kind == Kind.GELEN && !it.answered) it.rejected = true }
+    }
+
+    /** Çalan ya da süren çağrının SIM yuvası; bilinmiyorsa -1. */
+    @Synchronized
+    fun openSim(): Int = open?.sim ?: -1
 
     @Synchronized
     fun isOpen(): Boolean = open != null

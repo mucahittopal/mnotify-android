@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Yalnizca sorun raporu paylasiliyor; baska hicbir dizin disari acilmiyor. -->
+<paths>
+    <cache-path name="share" path="share/"/>
+</paths>

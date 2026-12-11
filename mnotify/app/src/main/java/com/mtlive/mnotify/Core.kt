@@ -24,6 +24,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.Executors
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -118,6 +119,28 @@ object Prefs {
      */
     fun btDevice(c: Context): String = p(c).getString("btdev", "") ?: ""
     fun setBtDevice(c: Context, v: String) = p(c).edit().putString("btdev", v).apply()
+
+    /**
+     * Deneysel Bluetooth LE taşıyıcısı. Varsayılan kapalı: pil kazancı
+     * ölçülmedi, iki telefonda da açılması gerekiyor. Bkz. Ble.kt.
+     */
+    fun ble(c: Context): Boolean = p(c).getBoolean("ble", false)
+    fun setBle(c: Context, v: Boolean) = p(c).edit().putBoolean("ble", v).apply()
+
+    /**
+     * Sunucu tarafı: istemcilere bildirilen son çağrı kaydı satırı. -1 henüz
+     * hiç bakılmadı demek; ilk bakışta mevcut kayıtlar geçmiş sayılıp atlanır.
+     */
+    /**
+     * Sunucu tarafı: Bluetooth internet paylaşımı kapandıkça geri açılsın mı.
+     * Varsayılan kapalı; açıkken paylaşımı kapatmak isteyen önce bunu kapatmalı.
+     * Bkz. Tether.kt.
+     */
+    fun keepTether(c: Context): Boolean = p(c).getBoolean("tether", false)
+    fun setKeepTether(c: Context, v: Boolean) = p(c).edit().putBoolean("tether", v).apply()
+
+    fun callLogId(c: Context): Long = p(c).getLong("calllog", -1L)
+    fun setCallLogId(c: Context, v: Long) = p(c).edit().putLong("calllog", v).apply()
 }
 
 /**
@@ -251,6 +274,10 @@ object Bus {
         @Volatile
         var name = ""
 
+        /** İstemcinin kurulu APK'sının SHA-256'sı; eski sürümler bildirmiyor. */
+        @Volatile
+        var app = ""
+
         /**
          * PrintWriter IOException fırlatmaz, hatayı kendi içinde bayrakla tutar.
          * Başarı bu yüzden checkError() ile sorulur; aksi halde kopmuş istemci
@@ -280,9 +307,31 @@ object Bus {
         peers.filter { it.authed }.map { it.name.ifBlank { "istemci" } }
     }
 
+    fun authed(): List<Peer> = synchronized(peers) { peers.filter { it.authed } }
+
+    /** Sorun raporu için: ad, taşıyıcı ve sürüm. */
+    fun describe(): String = authed().joinToString(", ") {
+        "${it.name} [${it.app.take(8).ifBlank { "sürüm ?" }}]"
+    }
+
     /** Belirli bir taşıyıcı üzerinden bağlı istemci sayısı ("wifi" / "bt"). */
     fun countOf(kind: String): Int = synchronized(peers) {
         peers.count { it.authed && it.kind == kind }
+    }
+
+    /**
+     * Yayın tek bir arka plan thread'inden, sırayla yapılıyor.
+     *
+     * Olayların çoğu yayın alıcılarından (SMS, çağrı) yani ana thread'den
+     * geliyor. Ana thread'de TCP soketine yazmak NetworkOnMainThreadException
+     * atıyordu; [fanout] bunu yazma hatası sayıp istemciyi listeden
+     * çıkarıyordu. WiFi'daki istemci soket açık kaldığı için bunu fark
+     * etmiyor, nabız da gelmeyince 45 saniye sonra yeniden bağlanıp olayı
+     * kuyruktan alıyordu: her SMS ve çağrı bildirimi WiFi'da ~45 sn gecikiyordu.
+     * Bluetooth soketi bu denetime takılmadığı için orada görünmüyordu.
+     */
+    private val sender = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "mn-fanout").apply { isDaemon = true }
     }
 
     /**
@@ -292,11 +341,15 @@ object Bus {
     fun push(c: Context, o: JSONObject) {
         Journal.ensure(c)
         Journal.append(o)
-        fanout(o.toString())
+        val s = o.toString()
+        sender.execute { fanout(s) }
     }
 
     /** Günlüğe girmeyen anlık trafik: ping, backlog gibi. */
-    fun volatilePush(o: JSONObject) = fanout(o.toString())
+    fun volatilePush(o: JSONObject) {
+        val s = o.toString()
+        sender.execute { fanout(s) }
+    }
 
     private fun fanout(s: String) {
         synchronized(peers) {
@@ -307,9 +360,13 @@ object Bus {
                 val ok = try {
                     p.write(s)
                 } catch (e: Exception) {
+                    Diag.err("sunucu", "yazılamadı", e, withMessage = false)
                     false
                 }
-                if (!ok) it.remove()
+                if (!ok) {
+                    Diag.log("sunucu", "istemci yayından çıkarıldı: ${p.name}")
+                    it.remove()
+                }
             }
         }
     }
@@ -330,8 +387,12 @@ object Sms {
     fun isDefault(c: Context): Boolean =
         Telephony.Sms.getDefaultSmsPackage(c) == c.packageName
 
-    /** Gelen mesajı gelen kutusuna, okunmamış olarak yazar. */
-    fun storeIn(c: Context, from: String, body: String, ts: Long) = runCatching {
+    /**
+     * Gelen mesajı gelen kutusuna, okunmamış olarak yazar. [sub] mesajın
+     * geldiği aboneliktir; çift SIM'de telefonun kendi SMS uygulaması hattı
+     * buradan gösteriyor.
+     */
+    fun storeIn(c: Context, from: String, body: String, ts: Long, sub: Int = -1) = runCatching {
         c.contentResolver.insert(
             Telephony.Sms.Inbox.CONTENT_URI,
             ContentValues().apply {
@@ -341,12 +402,13 @@ object Sms {
                 put(Telephony.Sms.DATE_SENT, ts)
                 put(Telephony.Sms.READ, 0)
                 put(Telephony.Sms.SEEN, 0)
+                if (sub >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, sub)
             }
         )
     }
 
     /** Gönderilen mesajı gönderilenler kutusuna yazar. */
-    fun storeOut(c: Context, to: String, body: String) = runCatching {
+    fun storeOut(c: Context, to: String, body: String, sub: Int = -1) = runCatching {
         c.contentResolver.insert(
             Telephony.Sms.Sent.CONTENT_URI,
             ContentValues().apply {
@@ -355,6 +417,7 @@ object Sms {
                 put(Telephony.Sms.DATE, System.currentTimeMillis())
                 put(Telephony.Sms.READ, 1)
                 put(Telephony.Sms.SEEN, 1)
+                if (sub >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, sub)
             }
         )
     }
@@ -455,11 +518,25 @@ object Notif {
      */
     const val ID_CALL_ON = 52
 
+    /** Diğer telefondan gelen ya da ona giden uygulama güncellemesi. */
+    const val UPD_CH = "mn_update"
+    const val ID_APK = 53
+    const val ID_INSTALL = 54
+
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(BG, "Servis", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Bağlantıyı ayakta tutan kalıcı bildirim"
+                setShowBadge(false)
+            }
+        )
+
+        // Onay isteyen kurulum görünür olmalı; ilerleme bildirimleri sessiz
+        // gönderiliyor, kanal yüksek önemde olsa da çalmıyor.
+        nm.createNotificationChannel(
+            NotificationChannel(UPD_CH, "Güncelleme", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Uygulamanın diğer telefona gönderilmesi ve kurulması"
                 setShowBadge(false)
             }
         )
@@ -579,6 +656,20 @@ object Notif {
         val id = Chats.notifId(Chats.key(chat.addr))
         val input = RemoteInput.Builder(ReplyReceiver.KEY).setLabel("Cevapla").build()
 
+        // Doğrulama kodu varsa tek dokunuşla panoya. Bildirimde en çok üç
+        // düğme görünüyor; kod en sık kullanılan olduğu için başta.
+        val code = chat.lastIn?.let { Otp.find(it.body) }
+        val copy = code?.let {
+            PendingIntent.getBroadcast(
+                c, id,
+                Intent(c, CopyReceiver::class.java)
+                    .setAction(CopyReceiver.ACTION)
+                    .putExtra(CopyReceiver.CODE, it)
+                    .putExtra(ReplyReceiver.ADDR, chat.addr),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
         val read = PendingIntent.getBroadcast(
             c, id,
             Intent(c, ReadReceiver::class.java)
@@ -596,15 +687,22 @@ object Notif {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
         )
 
+        val b = NotificationCompat.Builder(c, SMS_CH)
+            .setStyle(style)
+            .setSmallIcon(R.drawable.ic_stat_sms)
+            .setContentIntent(pi(c))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        if (code != null && copy != null) b.addAction(
+            NotificationCompat.Action.Builder(R.drawable.ic_stat_sms, "Kopyala: $code", copy)
+                .setShowsUserInterface(false)
+                .build()
+        )
+
         c.getSystemService(NotificationManager::class.java).notify(
             id,
-            NotificationCompat.Builder(c, SMS_CH)
-                .setStyle(style)
-                .setSmallIcon(R.drawable.ic_stat_sms)
-                .setContentIntent(pi(c))
-                .setAutoCancel(true)
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+            b
                 .addAction(
                     NotificationCompat.Action.Builder(
                         R.drawable.ic_stat_sms, "Cevapla", reply
@@ -631,6 +729,55 @@ object Notif {
     /** Konuşmanın bildirimini kaldırır: okundu denildi ya da konuşma açıldı. */
     fun clearChat(c: Context, key: String) =
         c.getSystemService(NotificationManager::class.java).cancel(Chats.notifId(key))
+
+    /** Cevapsız sanılan çağrının reddedildiği ya da cevaplandığı çağrı kaydından anlaşıldı. */
+    fun clearMissed(c: Context, number: String) =
+        c.getSystemService(NotificationManager::class.java)
+            .cancel(Chats.missedNotifId(Chats.key(number)))
+
+    /**
+     * Güncelleme aktarımının durumu. [pct] 0-100 arası ilerleme çubuğu, -1
+     * çubuksuz. [ongoing] sürerken kaydırılıp atılamasın diye.
+     */
+    fun apk(c: Context, title: String, text: String, pct: Int = -1, ongoing: Boolean = false) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            ID_APK,
+            NotificationCompat.Builder(c, UPD_CH)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(R.drawable.ic_stat_bridge)
+                .setSilent(true)
+                .setOngoing(ongoing)
+                .setAutoCancel(!ongoing)
+                .setContentIntent(pi(c))
+                .apply { if (pct >= 0) setProgress(100, pct, false) }
+                .build()
+        )
+
+    fun clearApk(c: Context) =
+        c.getSystemService(NotificationManager::class.java).cancel(ID_APK)
+
+    /**
+     * Sistem kurulum onayı istiyor. Arka plandan etkinlik başlatılamadığı için
+     * onay ekranı bildirime bağlanıyor; dokununca sistemin kurulum diyaloğu açılır.
+     */
+    fun confirmInstall(c: Context, confirm: Intent) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            ID_INSTALL,
+            NotificationCompat.Builder(c, UPD_CH)
+                .setContentTitle("Güncelleme hazır")
+                .setContentText("Diğer telefondan gelen sürümü kurmak için dokun")
+                .setSmallIcon(R.drawable.ic_stat_bridge)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        c, ID_INSTALL, confirm,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                )
+                .build()
+        )
 
     /**
      * Cevapsız çağrı bildirimi. Çağrı bildirimi çağrı bitince kapandığı için
@@ -661,7 +808,7 @@ object Notif {
      *
      * Ses bu telefonda yok; cevaplama ve kapatma diğer telefonda gerçekleşir.
      */
-    fun call(c: Context, who: String, state: String) {
+    fun call(c: Context, who: String, state: String, sim: String = "") {
         val person = Person.Builder().setName(who).setImportant(true).build()
         val ringing = state == "RINGING"
 
@@ -684,6 +831,8 @@ object Notif {
         // Ekran kapalıyken uyansın diye tam ekran niyeti. İzin verilmemişse
         // sistem bunu sessizce yüksek öncelikli bildirime düşürüyor.
         if (ringing) b.setFullScreenIntent(callPi(c), true)
+        // Çift SIM'de hangi hatta geldiği; tek SIM'de boş.
+        if (sim.isNotBlank()) b.setSubText(sim)
         when (state) {
             "DIALING" -> b.setContentText("Aranıyor")
             // Yanıtla'ya basıldı, sunucudan OFFHOOK henüz gelmedi.

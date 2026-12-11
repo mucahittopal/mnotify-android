@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -63,6 +64,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,7 +106,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.concurrent.thread
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -113,6 +120,25 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        /**
+         * Ekranda mı. Arka plandan etkinlik başlatılamıyor; kurulum onayı
+         * ekran açıksa doğrudan, değilse bildirimle geliyor. Bkz. ApkShare.
+         */
+        @Volatile
+        var visible = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+    }
+
+    override fun onPause() {
+        visible = false
+        super.onPause()
+    }
 
     private lateinit var perms: ActivityResultLauncher<Array<String>>
 
@@ -676,6 +702,7 @@ fun ClientScreen(onRoleReset: () -> Unit) {
                         "SIM'li telefon",
                         when (ClientService.transport) {
                             "bt" -> "Bluetooth"
+                            "ble" -> "Bluetooth LE"
                             "wifi" -> "WiFi"
                             else -> ""
                         },
@@ -783,6 +810,7 @@ private fun tetherIntents() = arrayOf(
 private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
     val ctx = LocalContext.current
     val ringing = c.optString("state") == "RINGING"
+    val sim = ClientService.simLabel(c.optInt("sim", -1).takeIf { it >= 0 } ?: Calls.openSim())
     ElevatedCard(
         Modifier.fillMaxWidth().padding(bottom = 8.dp),
         colors = CardDefaults.elevatedCardColors(
@@ -804,6 +832,7 @@ private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold
             )
+            if (sim.isNotBlank()) Text(sim, style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.height(4.dp))
             // Çağrı diğer telefonda açılır, ses bu cihaza gelmez.
             Text(
@@ -818,6 +847,8 @@ private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
                     Text("Cevapla")
                 }
                 OutlinedButton({
+                    // Çalarken kapatmak reddetmek; cevapsız sayılmasın.
+                    if (ringing) Calls.rejectOpen()
                     ClientService.send(msg("call_hangup"))
                     dismiss()
                 }) {
@@ -896,10 +927,12 @@ private fun ColumnScope.CallList(calls: List<Calls.Entry>, onOpen: (String) -> U
         return
     }
 
+    val multi = ClientService.sims.size >= 2
     // key olmadan liste kimliği her tazelemede değişiyor ve görünen satırların
-    // tamamı yeniden besteleniyordu.
+    // tamamı yeniden besteleniyordu. Çağrı kaydından sonradan eklenen satır
+    // aynı milisaniyeye düşebilir; numara da anahtara giriyor.
     LazyColumn(Modifier.weight(1f), contentPadding = listBottom) {
-        items(calls, key = { it.ts }) { e ->
+        items(calls, key = { "${it.ts}|${it.number}" }) { e ->
             val missed = e.kind == Calls.Kind.CEVAPSIZ
             ListItem(
                 leadingContent = { Avatar(e.title) },
@@ -913,12 +946,21 @@ private fun ColumnScope.CallList(calls: List<Calls.Entry>, onOpen: (String) -> U
                     )
                 },
                 supportingContent = {
+                    // "Giden çağrı · Cevaplanmadı", "Gelen çağrı · 2 dk 13 sn · SIM 2"
                     Text(
-                        when (e.kind) {
-                            Calls.Kind.CEVAPSIZ -> "Cevapsız çağrı"
-                            Calls.Kind.GELEN -> "Gelen çağrı"
-                            Calls.Kind.GIDEN -> "Giden çağrı"
-                        }
+                        listOf(
+                            when (e.kind) {
+                                Calls.Kind.CEVAPSIZ -> "Cevapsız çağrı"
+                                Calls.Kind.GELEN -> "Gelen çağrı"
+                                Calls.Kind.GIDEN -> "Giden çağrı"
+                                Calls.Kind.REDDEDILDI -> "Reddedildi"
+                            },
+                            e.note,
+                            if (e.dur > 0) duration(e.dur) else "",
+                            if (multi && e.sim >= 0) "SIM ${e.sim + 1}" else ""
+                        ).filter { it.isNotBlank() }.joinToString(" · "),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 trailingContent = {
@@ -928,8 +970,11 @@ private fun ColumnScope.CallList(calls: List<Calls.Entry>, onOpen: (String) -> U
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        // Geri arama çağrının geldiği hattan.
                         IconButton({
-                            ClientService.send(msg("call_dial", "number" to e.number))
+                            ClientService.send(
+                                msg("call_dial", "number" to e.number).sim(if (multi) e.sim else -1)
+                            )
                         }) { Icon(Icons.Default.Call, "Geri ara") }
                     }
                 },
@@ -948,6 +993,12 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
     var to by remember(key) { mutableStateOf(chat?.addr ?: "") }
     var body by remember(key) { mutableStateOf("") }
     var failed by remember(key) { mutableStateOf(false) }
+
+    // Çift SIM: varsayılan hat konuşmanın son kullandığı, yoksa ilki.
+    val sims = ClientService.sims
+    val multi = sims.size >= 2
+    var picked by remember(key) { mutableIntStateOf(chat?.lastSim ?: -1) }
+    val sim = if (!multi) -1 else picked.takeIf { p -> sims.any { it.slot == p } } ?: sims.first().slot
 
     // Yeni mesajda alıcı seçimi önce gelmeli; boş listenin altında kalıyordu.
     if (chat == null) {
@@ -984,7 +1035,7 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
             val line = lines[at]
             // Günün ilk mesajının üstünde tarih.
             if (at == 0 || dayOf(lines[at - 1].ts) != dayOf(line.ts)) DayChip(line.ts)
-            Bubble(line)
+            Bubble(line, multi)
         }
     }
 
@@ -993,6 +1044,19 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
         color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall
     )
+
+    if (multi) Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        sims.forEach { s ->
+            FilterChip(
+                selected = sim == s.slot,
+                onClick = { picked = s.slot },
+                label = { Text(ClientService.simLabel(s.slot), maxLines = 1) }
+            )
+        }
+    }
 
     Row(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -1006,14 +1070,14 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
             shape = RoundedCornerShape(24.dp)
         )
         if (to.isNotBlank()) IconButton({
-            ClientService.send(msg("call_dial", "number" to to))
+            ClientService.send(msg("call_dial", "number" to to).sim(sim))
         }) { Icon(Icons.Default.Call, "Ara") }
         FloatingActionButton(
             {
                 if (to.isNotBlank() && body.isNotBlank()) {
                     // Bağlantı yokken listeye eklemek mesaj gitmiş izlenimi verirdi.
-                    if (ClientService.send(msg("send_sms", "to" to to, "body" to body))) {
-                        Chats.add(to, "", body, true, System.currentTimeMillis())
+                    if (ClientService.send(msg("send_sms", "to" to to, "body" to body).sim(sim))) {
+                        Chats.add(to, "", body, true, System.currentTimeMillis(), sim)
                         body = ""
                         failed = false
                     } else failed = true
@@ -1043,7 +1107,7 @@ private fun DayChip(ts: Long) {
 }
 
 @Composable
-private fun Bubble(line: Chats.Line) {
+private fun Bubble(line: Chats.Line, multi: Boolean) {
     val mine = line.out
     Row(
         Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -1062,7 +1126,7 @@ private fun Bubble(line: Chats.Line) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
                 Text(line.body, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    clock(line.ts),
+                    clock(line.ts) + if (multi && line.sim >= 0) "  ·  SIM ${line.sim + 1}" else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.End)
@@ -1125,6 +1189,12 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
     var scanning by remember { mutableStateOf(false) }
     var bad by remember { mutableStateOf(false) }
     var smsDefault by remember { mutableStateOf(Sms.isDefault(ctx)) }
+    var ble by remember { mutableStateOf(Prefs.ble(ctx)) }
+    var keepTether by remember { mutableStateOf(Prefs.keepTether(ctx)) }
+    // LE taraması ve ilanı Android 12+ ayrı izin istiyor; anahtar açılınca sorulur.
+    val blePerms = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
     // Rol isteği sistem diyaloğu açıyor; dönüşte durumu yeniden oku.
     val smsRole = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -1153,6 +1223,8 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
         Prefs.setKey(ctx, key)
         Prefs.setBluetooth(ctx, bt)
         Prefs.setBtFirst(ctx, btFirst)
+        Prefs.setBle(ctx, ble)
+        Prefs.setKeepTether(ctx, keepTether)
         restart(ctx, role)
     }
 
@@ -1259,6 +1331,24 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                     enabled = bt
                 ) { btFirst = it }
             }
+            item {
+                Toggle(
+                    "Bluetooth LE (deneysel)",
+                    "İki telefonda da açılmalı. Pil kazancı ölçülmedi; eşitleme yavaş, " +
+                            "güncelleme ve rapor bu yoldan gitmez. İkinci telefon Android 12+ ister. " +
+                            "İlk bağlantıda eşleşme onayı sorulabilir.",
+                    ble
+                ) { on ->
+                    ble = on
+                    if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) blePerms.launch(
+                        arrayOf(
+                            Manifest.permission.BLUETOOTH_SCAN,
+                            Manifest.permission.BLUETOOTH_ADVERTISE,
+                            Manifest.permission.BLUETOOTH_CONNECT
+                        )
+                    )
+                }
+            }
 
             item {
                 Section("Varsayılan SMS uygulaması")
@@ -1297,11 +1387,12 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                 Section("İnternet paylaşımı")
                 Text(
                     if (role == "server")
-                        "Paylaşımı uygulama açamıyor, sistem izni gerekiyor. Hotspot " +
-                                "açıkken mobil veri zaten paylaşılıyor. Bluetooth üzerinden " +
-                                "paylaşmak için burada Bluetooth internet paylaşımını aç; " +
-                                "ikinci telefon da Bluetooth ayarlarında bu cihaz için " +
-                                "\"İnternet erişimi\"ni açsın. Bir kez ayarlanınca kalıyor."
+                        "Hotspot'u uygulama açamıyor, sistem izni gerekiyor; açıkken mobil " +
+                                "veri zaten paylaşılıyor. Bluetooth paylaşımını ise Android " +
+                                "Bluetooth kapanıp açılınca ya da telefon yeniden başlayınca " +
+                                "kapatıyor; aşağıdaki anahtar açıksa MNotify dakikada bir bakıp " +
+                                "geri açar. İkinci telefon da Bluetooth ayarlarında bu cihaz " +
+                                "için \"İnternet erişimi\"ni açsın."
                     else
                         "Paylaşımı uygulama açamıyor, sistem izni gerekiyor. Hotspot'tayken " +
                                 "internet zaten geliyor. Bluetooth'tayken SIM'li telefonda " +
@@ -1310,6 +1401,15 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (role == "server") {
+                    Toggle(
+                        "Bluetooth paylaşımını açık tut",
+                        "Açıkken paylaşımı elle kapatırsan geri açılır; kapatmak için önce " +
+                                "bunu kapat. Android 10'da denendi.",
+                        keepTether
+                    ) { keepTether = it }
+                    TetherStatus(keepTether)
+                }
                 OutlinedButton({
                     if (role == "server") openSettings(ctx, *tetherIntents())
                     else openSettings(ctx, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
@@ -1325,6 +1425,9 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                     TextButton(onBack) { Text("Vazgeç") }
                 }
             }
+
+            item { VersionSection(ctx, role) }
+            item { ReportSection(ctx) }
 
             item {
                 Section("Sıfırlama")
@@ -1342,6 +1445,156 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
             }
         }
     }
+}
+
+/** Paylaşım bekçisinin canlı durumu; kaydedilmemiş anahtar değişikliğini de söyler. */
+@Composable
+private fun TetherStatus(wanted: Boolean) {
+    var status by remember { mutableStateOf(Tether.status) }
+    var running by remember { mutableStateOf(Tether.active) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            status = Tether.status
+            running = Tether.active
+            delay(1000)
+        }
+    }
+    Text(
+        when {
+            wanted && !running -> "Kaydedince başlar."
+            !wanted && running -> "Kaydedince durur. Şu an: $status"
+            else -> "Durum: $status"
+        },
+        style = MaterialTheme.typography.bodySmall
+    )
+}
+
+/**
+ * Kendi ve karşı telefonun sürümü; bu sürümü köprü üzerinden diğerine
+ * gönderme. Bilgisayarda tek USB yuvası olduğu için: biri kabloyla
+ * güncellenir, diğeri buradan.
+ */
+@Composable
+private fun VersionSection(ctx: Context, role: String) {
+    var mine by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf(ApkShare.status) }
+    var peers by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    var canInstall by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        // İlk seferde 27 MB okunup özetleniyor.
+        mine = withContext(Dispatchers.IO) { ApkShare.sha(ctx) }
+        while (true) {
+            status = ApkShare.status
+            peers = peerVersions(role)
+            canInstall = ctx.packageManager.canRequestPackageInstalls()
+            delay(1000)
+        }
+    }
+
+    Section("Sürüm")
+    Text(
+        "Bu telefon: ${ApkShare.versionName(ctx)} (${mine.take(8).ifBlank { "…" }})",
+        style = MaterialTheme.typography.bodyMedium
+    )
+    if (peers.isEmpty()) Text(
+        "Diğer telefon bağlı değil.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    peers.forEach { (who, sha) ->
+        Text(
+            "$who: " + when {
+                sha.isBlank() -> "eski sürüm (kimlik bildirmiyor)"
+                sha == mine -> "aynı sürüm"
+                else -> "farklı (${sha.take(8)})"
+            },
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+    Text(
+        "Yeni sürümü kabloyla bir telefona kurduktan sonra buradan diğerine gönder. " +
+                "Alan telefonda kurma izni açıksa Android 12 ve sonrası sormadan kurar; " +
+                "izin kapalıysa ya da Android 10'da o telefonun ekranında onay istenir.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    OutlinedButton(
+        {
+            thread {
+                if (role == "client") ApkShare.offer(ctx, ClientService.transport) { ClientService.sendNow(it) }
+                else Bus.authed().filter { it.app != mine }.forEach { p ->
+                    ApkShare.offer(ctx, p.kind) { p.write(it.toString()) }
+                }
+            }
+        },
+        Modifier.fillMaxWidth(),
+        enabled = mine.isNotBlank() && peers.any { it.second != mine }
+    ) { Text("Bu sürümü diğer telefona gönder") }
+    if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+    // Android 10'da onay ekranı bu izin olmadan kurulumu reddediyor.
+    if (!canInstall) TextButton({
+        openSettings(
+            ctx,
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+        )
+    }) { Text("Kurma iznini aç (güncelleme sormadan kurulsun)") }
+}
+
+private fun peerVersions(role: String): List<Pair<String, String>> =
+    if (role == "client") {
+        if (ClientService.connected) listOf("SIM'li telefon" to ClientService.peerApp) else emptyList()
+    } else Bus.authed().map { it.name to it.app }
+
+/**
+ * USB'siz hata ayıklama: iki telefonun günlüğü tek dosyada, paylaşım
+ * menüsüyle (e-posta, mesajlaşma, Drive) dışarı.
+ */
+@Composable
+private fun ReportSection(ctx: Context) {
+    var busy by remember { mutableStateOf(false) }
+    val main = remember { Handler(Looper.getMainLooper()) }
+    Section("Sorun raporu")
+    Text(
+        "Bu telefonun ve bağlıysa diğerinin günlüğünü tek dosya olarak paylaşır. " +
+                "Mesaj metinleri ve kişi adları rapora girmez; numaralar, e-postalar ve " +
+                "eşleşme anahtarı maskelenir. Göndermeden önce dosyaya bakabilirsin.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    OutlinedButton(
+        {
+            busy = true
+            thread {
+                val f = runCatching { Diag.bundle(ctx) }.getOrNull()
+                main.post {
+                    busy = false
+                    if (f != null) shareFile(ctx, f)
+                }
+            }
+        },
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        enabled = !busy
+    ) { Text(if (busy) "Hazırlanıyor, diğer telefon bekleniyor…" else "Raporu paylaş") }
+}
+
+private fun shareFile(ctx: Context, f: File) {
+    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .putExtra(Intent.EXTRA_SUBJECT, "MNotify sorun raporu")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // Seçici üzerinden geçen izin ClipData ile taşınıyor.
+    send.clipData = ClipData.newRawUri("", uri)
+    runCatching { ctx.startActivity(Intent.createChooser(send, "Raporu paylaş")) }
+}
+
+/** Görüşme süresi: "45 sn", "2 dk 13 sn", "1 sa 5 dk". */
+private fun duration(sec: Int): String = when {
+    sec < 60 -> "$sec sn"
+    sec < 3600 -> "${sec / 60} dk" + if (sec % 60 > 0) " ${sec % 60} sn" else ""
+    else -> "${sec / 3600} sa" + if (sec % 3600 / 60 > 0) " ${sec % 3600 / 60} dk" else ""
 }
 
 /**

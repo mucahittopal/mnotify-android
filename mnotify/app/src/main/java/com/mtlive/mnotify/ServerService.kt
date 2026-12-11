@@ -5,18 +5,24 @@ import android.app.Service
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
 import android.content.Intent
+import android.database.ContentObserver
 import android.net.Uri
 import android.net.wifi.WifiManager
-import android.os.IBinder
-import android.os.PowerManager
-import android.provider.ContactsContract
 import android.os.BatteryManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.CallLog
 import android.provider.Telephony
 import android.telecom.TelecomManager
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.ServerSocket
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 class ServerService : Service() {
@@ -26,6 +32,12 @@ class ServerService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private val ad by lazy { Advertiser(this) }
     private var wake: PowerManager.WakeLock? = null
+    private var ble: BleServer? = null
+
+    /** Çağrı kaydı taramaları sırayla, tek thread'de. */
+    private val callLog = Executors.newSingleThreadExecutor()
+    private var callObs: ContentObserver? = null
+    private var subs: SubscriptionManager.OnSubscriptionsChangedListener? = null
 
     @Volatile
     private var running = true
@@ -40,6 +52,7 @@ class ServerService : Service() {
         Journal.ensure(this)
         Prefs.orCreateKey(this)
         startForeground(1, Notif.ongoing(this, "MNotify sunucu", "Port ${Prefs.port(this)}"))
+        Diag.log("sunucu", "başladı, port ${Prefs.port(this)}, bt=${Prefs.bluetooth(this)}, ble=${Prefs.ble(this)}")
 
         // Kilit WiFi güç tasarrufunu kapatıyor, yani sürekli tutmak pahalı.
         // Yalnızca TCP üzerinden bağlı bir istemci varken alınıyor; Bluetooth
@@ -55,14 +68,122 @@ class ServerService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mn:p")
             .apply { acquire() }
 
+        watchSims()
+        watchCallLog()
+        if (Prefs.keepTether(this)) Tether.start(this)
+
         thread { accept() }
         thread { acceptBt() }
+        thread { bleLoop() }
         // Soketi ayakta tutan nabız artık pil ve sinyal de taşıyor.
         thread {
             while (running) {
                 Thread.sleep(20000)
                 Bus.volatilePush(deviceStatus())
             }
+        }
+    }
+
+    /**
+     * SIM takılıp çıkarıldığında ya da hat adı değiştiğinde istemcilere yeni
+     * liste gider. Dinleyici kayıt anında bir kez de çalışıyor; hat başına
+     * çağrı dinleyicileri ilk kez orada kuruluyor. Ana thread'de kurulmalı.
+     */
+    @Suppress("DEPRECATION")
+    private fun watchSims() {
+        val sm = getSystemService(SubscriptionManager::class.java) ?: return
+        val l = object : SubscriptionManager.OnSubscriptionsChangedListener() {
+            override fun onSubscriptionsChanged() {
+                Sims.watch(this@ServerService)
+                thread { Bus.volatilePush(simsMsg()) }
+            }
+        }
+        try {
+            sm.addOnSubscriptionsChangedListener(l)
+            subs = l
+        } catch (e: Exception) {
+            Diag.err("sim", "abonelik dinleyicisi kurulamadı", e)
+        }
+    }
+
+    private fun simsMsg() = msg("sims", "items" to Sims.json(this))
+
+    /**
+     * Çağrı kaydı her değiştiğinde yeni satırlar "call_result" olarak gider.
+     * Durum olayları çağrının nasıl bittiğini söylemiyor: reddedilen, cevapsız
+     * kalan ve meşgule düşen giden çağrının hepsi aynı görünüyor. Kayıt türü
+     * ve süreyi taşıyor.
+     */
+    private fun watchCallLog() {
+        val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                callLog.execute { scanCallLog() }
+            }
+        }
+        try {
+            contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, obs)
+            callObs = obs
+        } catch (e: Exception) {
+            Diag.err("çağrı", "kayıt izlenemiyor", e)
+        }
+        // Servis kapalıyken biten çağrılar da yetişsin.
+        callLog.execute { scanCallLog() }
+    }
+
+    private fun callLogUri(limit: Int): Uri = CallLog.Calls.CONTENT_URI.buildUpon()
+        .appendQueryParameter(CallLog.Calls.LIMIT_PARAM_KEY, limit.toString()).build()
+
+    private fun maxCallId(): Long = contentResolver.query(
+        callLogUri(1), arrayOf(CallLog.Calls._ID), null, null, "${CallLog.Calls._ID} DESC"
+    )?.use { if (it.moveToFirst()) it.getLong(0) else 0L } ?: 0L
+
+    private fun scanCallLog() {
+        try {
+            val last = Prefs.callLogId(this)
+            val top = maxCallId()
+            // İlk kez: eski kayıtlar geçmiş, istemciye yağdırılmaz. Kayıt
+            // silindiyse numaralar geriye düşmüş olabilir; yeniden başla.
+            if (last < 0 || top < last) {
+                Prefs.setCallLogId(this, top)
+                return
+            }
+            if (top == last) return
+            val multi = Sims.multi(this)
+            var max = last
+            contentResolver.query(
+                callLogUri(50),
+                arrayOf(
+                    CallLog.Calls._ID, CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME,
+                    CallLog.Calls.DATE, CallLog.Calls.TYPE, CallLog.Calls.DURATION,
+                    CallLog.Calls.PHONE_ACCOUNT_ID, CallLog.Calls.NUMBER_PRESENTATION
+                ),
+                "${CallLog.Calls._ID} > ?", arrayOf(last.toString()),
+                "${CallLog.Calls._ID} ASC"
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    // Gizli numarada NUMBER boş ya da "-1" gibi bir yer tutucu.
+                    val hidden = c.getInt(7) != CallLog.Calls.PRESENTATION_ALLOWED
+                    val number = if (hidden) "" else c.getString(1).orEmpty()
+                    val name = c.getString(2).orEmpty().ifBlank { Contacts.name(this, number) }
+                    val type = c.getInt(4)
+                    val dur = c.getInt(5)
+                    val slot = if (multi) Sims.slotOfAccountId(this, c.getString(6)) else -1
+                    Diag.log("çağrı", "kayıt: tür $type, ${dur}s" + if (slot >= 0) ", SIM ${slot + 1}" else "")
+                    Bus.push(
+                        this,
+                        msg(
+                            "call_result",
+                            "number" to number, "name" to name, "date" to c.getLong(3),
+                            "type" to type, "dur" to dur
+                        ).sim(slot)
+                    )
+                    max = id
+                }
+            }
+            if (max != last) Prefs.setCallLogId(this, max)
+        } catch (e: Exception) {
+            Diag.throttled("calllog", "çağrı", "kayıt okunamadı: ${e.javaClass.simpleName}")
         }
     }
 
@@ -76,6 +197,7 @@ class ServerService : Service() {
                     thread { serve(TcpLink(s, s.inetAddress?.hostAddress ?: "wifi")) }
                 }
             } catch (e: Exception) {
+                if (running) Diag.throttled("tcp", "sunucu", "TCP dinleyici düştü: ${e.javaClass.simpleName}")
                 try {
                     server?.close()
                 } catch (ignored: Exception) {
@@ -105,6 +227,7 @@ class ServerService : Service() {
                     thread { serve(BtLink(s, s.remoteDevice?.address ?: "bluetooth")) }
                 }
             } catch (e: Exception) {
+                if (running) Diag.throttled("rfcomm", "sunucu", "RFCOMM dinleyici düştü: ${e.javaClass.simpleName}")
                 try {
                     btServer?.close()
                 } catch (ignored: Exception) {
@@ -114,23 +237,67 @@ class ServerService : Service() {
         }
     }
 
+    /**
+     * Deneysel BLE sunucusu: ayar açıkken ve Bluetooth açıkken ilan yapar.
+     * Bluetooth kapanıp açılınca GATT sunucusu ölüyor; döngü yeniden kuruyor.
+     */
+    @SuppressLint("MissingPermission")
+    private fun bleLoop() {
+        while (running) {
+            val want = Prefs.ble(this) && runCatching {
+                getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+            }.getOrDefault(false)
+            val cur = ble
+            if (want && (cur == null || !cur.alive)) {
+                cur?.stop()
+                ble = BleServer(this) { link -> thread { serve(link) } }.takeIf { it.start() }
+            } else if (!want && cur != null) {
+                cur.stop()
+                ble = null
+            }
+            try {
+                Thread.sleep(10000)
+            } catch (e: InterruptedException) {
+                return
+            }
+        }
+    }
+
     /** Taşıyıcıdan bağımsız oturum: el sıkış, sonra komutları işle. */
     private fun serve(link: Link) {
         val peer = Bus.Peer(link.writer, link.kind)
+        val started = System.currentTimeMillis()
+        var authed = false
         try {
             if (!handshake(link, peer)) return
+            authed = true
             Bus.add(peer)
+            Diag.log("sunucu", "istemci bağlandı: ${peer.name} [${peer.app.take(8).ifBlank { "eski sürüm" }}]")
             refreshNotif()
             syncWifiLock()
-            // İstemci pil/sinyali beklemeden görsün.
+            // İstemci pil/sinyali ve hatları beklemeden görsün.
             peer.write(deviceStatus().toString())
+            peer.write(simsMsg().toString())
+            ApkShare.peerConnected(this, peer.app)
             while (running) {
                 val l = link.reader.readLine() ?: break
-                if (l.isNotBlank()) cmd(peer, JSONObject(l))
+                if (l.isBlank()) continue
+                val o = try {
+                    JSONObject(l)
+                } catch (e: Exception) {
+                    // Mesajı (yani belki bir SMS'i) günlüğe yazmamak için içeriksiz.
+                    Diag.err("sunucu", "çözülemeyen satır", e, withMessage = false)
+                    continue
+                }
+                cmd(peer, link.kind, o)
             }
         } catch (e: Exception) {
+            if (authed) Diag.err("sunucu", "oturum hatası", e, withMessage = false)
         } finally {
             Bus.remove(peer)
+            if (authed) {
+                Diag.log("sunucu", "istemci koptu: ${peer.name}, ${(System.currentTimeMillis() - started) / 1000} sn")
+            }
             refreshNotif()
             syncWifiLock()
             link.close()
@@ -155,25 +322,35 @@ class ServerService : Service() {
         }
 
         if (o.optString("t") != "auth" || o.optInt("v") != PROTO) {
+            Diag.throttled("deny-v", "sunucu", "reddedildi: protokol ${o.optInt("v")} (${link.kind})", 60_000)
             peer.write(msg("denied", "reason" to "surum").toString())
             return false
         }
         if (!Auth.equal(o.optString("mac"), Auth.mac(Prefs.key(this), nonce))) {
+            Diag.throttled("deny-k", "sunucu", "reddedildi: anahtar hatalı (${link.kind})", 60_000)
             peer.write(msg("denied", "reason" to "anahtar").toString())
             return false
         }
 
         peer.authed = true
         peer.name = o.optString("name").ifBlank { "istemci" } + " (${link.kind})"
-        peer.write(msg("ready", "seq" to Journal.current()).toString())
+        peer.app = o.optString("app")
+        // "app": karşı taraf hangi sürümle konuştuğunu görsün, güncelleme
+        // gönderdiyse kurulduğunu buradan anlasın. Eski istemciler yok sayar.
+        peer.write(
+            msg(
+                "ready", "seq" to Journal.current(),
+                "app" to ApkShare.sha(this), "ver" to ApkShare.versionName(this)
+            ).toString()
+        )
         link.timeout(0)
         return true
     }
 
-    private fun cmd(peer: Bus.Peer, o: JSONObject) {
+    private fun cmd(peer: Bus.Peer, kind: String, o: JSONObject) {
         try {
             when (o.optString("t")) {
-                "send_sms" -> sendSms(o.getString("to"), o.getString("body"))
+                "send_sms" -> sendSms(o.getString("to"), o.getString("body"), o.optInt("sim", -1))
 
                 // İstemcide okundu denildi. Varsayılan SMS uygulaması değilsek
                 // veritabanına yazamayız; Sms.markRead o durumda bir şey yapmaz.
@@ -181,7 +358,7 @@ class ServerService : Service() {
 
                 "call_answer" -> answer()
                 "call_hangup" -> hangup()
-                "call_dial" -> dial(o.getString("number"))
+                "call_dial" -> dial(o.getString("number"), o.optInt("sim", -1))
 
                 // İstemci bağlı değilken biriken olayları kaldığı yerden ister.
                 // Olaylar "replay" ile işaretleniyor: istemci canlı bir çağrı
@@ -200,8 +377,23 @@ class ServerService : Service() {
                 "contacts_sync" -> peer.write(
                     msg("contacts", "items" to contacts()).toString()
                 )
+
+                // Güncelleme aktarımı; iki yönde de aynı. Bkz. ApkShare.
+                "apk_offer" -> ApkShare.onOffer(this, o, kind) { peer.write(it.toString()) }
+                "apk_want" -> ApkShare.onWant(this, o) { peer.write(it.toString()) }
+                "apk_chunk" -> ApkShare.onChunk(this, o)
+                "apk_end" -> ApkShare.onEnd(this, o)
+                "apk_state" -> ApkShare.onState(this, o)
+
+                // İstemci sorun raporu istiyor; rapor logcat okuyor, saniyeler sürebilir.
+                "diag_req" -> thread {
+                    peer.write(msg("diag", "text" to Diag.report(this)).toString())
+                }
+
+                "diag" -> Diag.received(o)
             }
         } catch (e: Exception) {
+            Diag.err("sunucu", "komut ${o.optString("t")}", e)
             peer.write(msg("error", "detail" to (e.message ?: "hata")).toString())
         }
     }
@@ -266,6 +458,7 @@ class ServerService : Service() {
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
     private fun answer() {
+        Diag.log("çağrı", "istemci cevapladı")
         // acceptRingingCall() da API 29'da deprecate; hangup() ile aynı gerekçe.
         telecom().acceptRingingCall()
     }
@@ -273,27 +466,44 @@ class ServerService : Service() {
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
     private fun hangup() {
+        Diag.log("çağrı", "istemci kapattı")
         // endCall() API 29'da deprecate edildi ama yerine gelen InCallService
         // varsayılan telefon uygulaması olmayı gerektiriyor. Bu proje için
         // ANSWER_PHONE_CALLS ile çalışan bu yol yeterli.
         telecom().endCall()
     }
 
+    /**
+     * [sim] istemcinin seçtiği yuva. Hesap bulunamazsa telefon kendi
+     * varsayılanını kullanır (ya da hangi hattan aranacağını sorar).
+     */
     @SuppressLint("MissingPermission")
-    private fun dial(number: String) {
-        telecom().placeCall(Uri.fromParts("tel", number, null), null)
-        Bus.push(this, msg("call", "number" to number, "name" to Contacts.name(this, number),
-            "state" to "DIALING"))
+    private fun dial(number: String, sim: Int) {
+        val slot = if (sim >= 0 && Sims.multi(this)) sim else -1
+        val extras = Bundle()
+        if (slot >= 0) Sims.account(this, slot)?.let {
+            extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it)
+        }
+        Diag.log("çağrı", "istemci adına arama" + if (slot >= 0) ", SIM ${slot + 1}" else "")
+        telecom().placeCall(Uri.fromParts("tel", number, null), extras)
+        Bus.push(
+            this,
+            msg("call", "number" to number, "name" to Contacts.name(this, number), "state" to "DIALING")
+                .sim(slot)
+        )
     }
 
-    private fun sendSms(to: String, body: String) {
-        val sm = Sms.manager(this)
+    private fun sendSms(to: String, body: String, sim: Int) {
+        val info = if (sim >= 0) Sims.list(this).takeIf { it.size >= 2 }
+            ?.firstOrNull { it.slot == sim } else null
+        val sm = if (info != null) Sims.smsManager(this, info.slot) else Sms.manager(this)
         val parts = sm.divideMessage(body)
         if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, null, null)
         else sm.sendTextMessage(to, null, body, null, null)
+        Diag.log("sms", "gönderildi, ${parts.size} parça" + if (info != null) ", SIM ${info.slot + 1}" else "")
         // Varsayılan SMS uygulamasının gönderdiğini sistem kaydetmiyor.
-        if (Sms.isDefault(this)) Sms.storeOut(this, to, body)
-        Bus.push(this, msg("sms_out", "to" to to, "body" to body))
+        if (Sms.isDefault(this)) Sms.storeOut(this, to, body, info?.subId ?: -1)
+        Bus.push(this, msg("sms_out", "to" to to, "body" to body).sim(info?.slot ?: -1))
     }
 
     /** Rehber istemciye tek mesajda gidiyor. Bkz. [Contacts.all]. */
@@ -305,12 +515,14 @@ class ServerService : Service() {
 
     private fun backlog(since: Long): JSONArray {
         val arr = JSONArray()
+        // Abonelik numarasından yuvaya; yalnızca çift SIM'de anlamlı.
+        val slotOf = Sims.list(this).takeIf { it.size >= 2 }?.associate { it.subId to it.slot }.orEmpty()
         try {
             contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
                 arrayOf(
                     Telephony.Sms.ADDRESS, Telephony.Sms.BODY,
-                    Telephony.Sms.DATE, Telephony.Sms.TYPE
+                    Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.SUBSCRIPTION_ID
                 ),
                 "${Telephony.Sms.DATE} > ?",
                 arrayOf(since.toString()),
@@ -325,16 +537,20 @@ class ServerService : Service() {
                             .put("body", it.getString(1) ?: "")
                             .put("ts", it.getLong(2))
                             .put("out", it.getInt(3) == Telephony.Sms.MESSAGE_TYPE_SENT)
+                            .sim(slotOf[it.getInt(4)] ?: -1)
                     )
                 }
             }
         } catch (e: Exception) {
+            Diag.err("sms", "geçmiş okunamadı", e, withMessage = false)
         }
         return arr
     }
 
+    @Suppress("DEPRECATION")
     override fun onDestroy() {
         running = false
+        Diag.log("sunucu", "durdu")
         try {
             server?.close()
         } catch (ignored: Exception) {
@@ -343,6 +559,15 @@ class ServerService : Service() {
             btServer?.close()
         } catch (ignored: Exception) {
         }
+        ble?.stop()
+        ble = null
+        callObs?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
+        callLog.shutdownNow()
+        subs?.let { l ->
+            runCatching { getSystemService(SubscriptionManager::class.java)?.removeOnSubscriptionsChangedListener(l) }
+        }
+        Sims.unwatch()
+        Tether.stop()
         ad.stop()
         runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
         wake?.release()

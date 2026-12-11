@@ -72,6 +72,12 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Çağrı sesini aktarma | ❌ [neden](#ne-yapmaz-ve-neden) |
 | Uzaktan çağrı cevaplama ve kapatma | ✅ |
 | Uzaktan arama başlatma | ✅ |
+| Çağrı sonucu: reddedildi / cevaplanmadı / süre (çağrı kaydından) | ✅ |
+| Doğrulama kodu için bildirimde "Kopyala" düğmesi | ✅ |
+| Çift SIM: olayda hat bilgisi, gönderme ve arama hattı seçimi | ✅ (tek SIM'le denendi) |
+| Uygulamayı köprüden diğer telefona gönderip kurma | ✅ |
+| USB'siz sorun raporu (iki telefonun günlüğü, numaralar maskeli) | ✅ |
+| Bluetooth LE taşıyıcısı | 🧪 deneysel, varsayılan kapalı |
 
 Tipik kullanım: eski telefon cebinde, hotspot açık. Yeni telefon o hotspot'a bağlı.
 Mesaj gelince yeni telefonda bildirim düşüyor, oradan cevap yazıyorsun. Çağrı gelince
@@ -92,6 +98,16 @@ cihazlarda çağrı sesi modem ile codec arasında donanım seviyesinde akıyor 
 **Giden ses (uplink).** Daha kesin bir duvar: kullanıcı alanından çağrının uplink
 yoluna ses enjekte etmenin hiçbir yolu yok. Audio HAL değiştirmek gerekir, yani
 vendor veya kernel seviyesinde iş. Cihaza özel ve her güncellemede kırılır.
+
+> **Düzeltme (Aralık 2026).** Yukarıdaki iki paragraf rootsuz bir uygulama için
+> doğru, root için fazla kesin. Açık kaynak [TosbiSim](https://github.com/Mert-Eren-Karabulut/tosbisim)
+> root'lu Qualcomm cihazlarda sesi AudioFlinger'a hiç uğramadan ALSA mikser
+> yolundan alıyor: `MultiMedia1 Mixer VOC_REC_DL` ile karşı tarafın sesini
+> kaydediyor, `Incall_Music Audio Mixer` ile çağrıya ses veriyor; HAL
+> değişmiyor. Bu yol bootloader'ı açılabilen, Android 11+ bir SIM'li telefon
+> istiyor. LG G7 ikisini de karşılamıyor (LG kilit açmayı 2021'de kapattı,
+> stok yazılım Android 10). Rootsuz yol için bkz. [docs/cagri-sesi.md](docs/cagri-sesi.md)
+> (Android 13+ ve Shizuku).
 
 **Bluetooth HFP taklidi.** `listenUsingRfcommWithServiceRecord()` ile Handsfree
 UUID'siyle SDP kaydı açıp araç kiti gibi görünmek mümkün. AT komutlarını
@@ -330,9 +346,14 @@ anahtarla HMAC-SHA256 ile imzalar. **Anahtarın kendisi ağdan geçmez.**
 
 ```json
 S→C  {"t":"hello", "v":2, "nonce":"<base64 18 bayt>"}
-C→S  {"t":"auth",  "v":2, "name":"SM-S921B", "mac":"<base64 HMAC-SHA256(anahtar, nonce)>"}
-S→C  {"t":"ready", "seq":142}
+C→S  {"t":"auth",  "v":2, "name":"SM-S921B", "mac":"<base64 HMAC-SHA256(anahtar, nonce)>", "app":"<APK SHA-256>"}
+S→C  {"t":"ready", "seq":142, "app":"<APK SHA-256>", "ver":"1.0"}
 ```
+
+`app` iki tarafın kurulu APK'sının SHA-256'sı. `versionCode` her derlemede
+aynı kaldığı için sürüm kimliği bu; ayarlardaki **Sürüm** bölümü iki telefonun
+aynı derlemede olup olmadığını buradan gösteriyor. Alan eski sürümlerde yok ve
+yok sayılıyor, yani bu ekleme protokol sürümünü (`v`) değiştirmedi.
 
 İmza tutmazsa veya protokol sürümü uyuşmazsa sunucu bağlantıyı kapatır:
 
@@ -368,14 +389,37 @@ edilmez, uyarı gösterilir.
 **Server → Client**
 
 ```json
-{"t":"sms_in",  "seq":143, "from":"+90...", "name":"Ahmet", "body":"..."}
-{"t":"sms_out", "seq":144, "to":"+90...",   "body":"..."}
-{"t":"call",    "seq":145, "number":"+90...", "name":"Ahmet", "state":"RINGING"}
-{"t":"backlog", "items":[{"addr":"...","name":"...","body":"...","ts":0,"out":false}]}
+{"t":"sms_in",  "seq":143, "from":"+90...", "name":"Ahmet", "body":"...", "sim":1}
+{"t":"sms_out", "seq":144, "to":"+90...",   "body":"...", "sim":1}
+{"t":"call",    "seq":145, "number":"+90...", "name":"Ahmet", "state":"RINGING", "sim":0}
+{"t":"call_result", "seq":146, "number":"+90...", "name":"Ahmet", "date":0, "type":5, "dur":0, "sim":0}
+{"t":"backlog", "items":[{"addr":"...","name":"...","body":"...","ts":0,"out":false,"sim":1}]}
 {"t":"error",   "detail":"..."}
 {"t":"status",  "batt":72, "charging":true, "signal":3, "call":0}
 {"t":"contacts","items":[{"n":"Ahmet Yılmaz","p":"+90..."}]}
+{"t":"sims",    "items":[{"slot":0,"label":"Turkcell"},{"slot":1,"label":"İş"}]}
 ```
+
+`sim` 0'dan başlayan SIM yuvası ve **yalnızca çift SIM'de** gönderiliyor; tek
+SIM'de hiçbir olayda yok. `sims` el sıkışmadan hemen sonra ve SIM takılıp
+çıkarıldığında gider; istemci iki hat görünce konuşma ekranında hat seçici
+açar. Gelen çağrının hattı `PHONE_STATE` yayınından her zaman okunamıyor
+(Telecom'un genel yayını abonelik taşımıyor); sunucu hat başına çağrı
+durumu dinleyicisi kurup son çalan hattı oradan alıyor, kesin değeri sonra
+çağrı kaydı veriyor.
+
+`call_result` SIM'li telefonun çağrı kaydından (`CallLog.Calls`) gelir: `type`
+Android'in kayıt türü (1 gelen, 2 giden, 3 cevapsız, 4 sesli mesaj, 5
+reddedildi, 6 engellendi, 7 başka cihazda cevaplandı), `dur` saniye. Durum
+olayları reddedilen ile cevapsız kalanı ayırt edemiyor — ikisi de `RINGING`
+sonra `IDLE`. İstemci kaydı eşleşen çağrıya uygular: cevapsız sanılıp
+reddedildiği anlaşılan çağrının bildirimi kalkar, süre ve "Cevaplanmadı"
+notu listeye düşer. Sunucu ilk açılışta mevcut kaydı geçmiş sayar, istemciye
+yağdırmaz.
+
+**Bilinmeyen:** karşı tarafın çaldığı an (alerting) ve meşgul. İkisi de
+`READ_PRECISE_PHONE_STATE` istiyor, o da ayrıcalıklı; giden çağrının
+cevaplanmadığı ancak çağrı bitince (`dur` 0) anlaşılıyor.
 
 `state` değerleri: `RINGING`, `OFFHOOK`, `DIALING`, `IDLE`. `DIALING` yalnızca
 sunucu istemci adına aradığında gönderilir; SIM'li telefonun kendisinden
@@ -383,8 +427,8 @@ yapılan giden çağrı için `PHONE_STATE` doğrudan `OFFHOOK` yayınlar. İste
 `RINGING`/`DIALING` görmeden gelen `OFFHOOK`'u giden çağrı olarak açar, yoksa
 bu çağrılar listeye hiç girmiyordu.
 
-Kalıcı olayların (`sms_in`, `sms_out`, `call`) artan bir `seq` alanı vardır.
-`backlog` ve `status` anlıktır, `seq` taşımaz.
+Kalıcı olayların (`sms_in`, `sms_out`, `call`, `call_result`) artan bir `seq`
+alanı vardır. `backlog`, `status` ve `sims` anlıktır, `seq` taşımaz.
 
 `status` aynı zamanda nabız görevi görüyor: 20 saniyede bir gidiyor ve soketin
 ölmesini engelliyor. Eski `ping` mesajının yerini aldı — bilgi taşıdığı için
@@ -402,14 +446,35 @@ yapmaz: nabız çağrıdan hemen önce hesaplanıp ondan sonra ulaşmış olabil
 **Client → Server**
 
 ```json
-{"t":"send_sms",    "to":"+90...", "body":"..."}
+{"t":"send_sms",    "to":"+90...", "body":"...", "sim":1}
 {"t":"call_answer"}
 {"t":"call_hangup"}
-{"t":"call_dial",   "number":"+90..."}
+{"t":"call_dial",   "number":"+90...", "sim":0}
 {"t":"resume",      "since":142}
 {"t":"sync",        "since":1735689600000}
 {"t":"contacts_sync"}
 ```
+
+`sim` verilmezse ya da tek SIM varsa telefon kendi varsayılan hattını kullanır.
+Arama hattı Android 11+ sunucuda `TelephonyManager.getSubscriptionId(handle)`
+ile, Android 10'da SIM hesaplarının yuva sırasıyla eşleniyor; sayılar
+tutmazsa hat zorlanmıyor.
+
+**İki yönlü** (her iki taraf da gönderebilir)
+
+```json
+{"t":"apk_offer", "sha":"<64 hex>", "size":28415744, "ver":"1.0"}
+{"t":"apk_want",  "sha":"...", "ok":true}                 // ya da "ok":false, "why":"..."
+{"t":"apk_chunk", "sha":"...", "off":0, "d":"<base64 48 KB>"}
+{"t":"apk_end",   "sha":"...", "size":28415744}
+{"t":"apk_state", "stage":"installing", "detail":"Kuruluyor"}  // received/confirm/done/failed
+{"t":"diag_req"}
+{"t":"diag",      "text":"<ayıklanmış rapor>"}
+```
+
+`apk_*` uygulamanın kendisini diğer telefona aktarır (bkz.
+[Güncellemeyi köprüden gönderme](#güncellemeyi-köprüden-gönderme)); günlüğe
+yazılmaz. `diag_req` karşı telefonun sorun raporunu ister.
 
 Sunucu ayrıca `_mnotify._tcp` mDNS servisini ilan eder; aynı ağdaki istemci
 adres tahmin etmeden onu bulabilir.
@@ -474,16 +539,19 @@ sdk.dir=C\:/Users/KULLANICI/AppData/Local/Android/Sdk
 
 ### Test
 
-Birim testleri `Auth`, `Chats` ve `Directory` sınıflarını kapsıyor — üçü de saf
-Kotlin, Android bağımlılığı yok.
+Birim testleri `Auth`, `Pairing`, `Chats`, `Directory`, `Calls`, `Otp` ve
+`Scrub`'ı kapsıyor — hepsi saf Kotlin, Android bağımlılığı yok.
 
 ```bash
 ./gradlew test
 ```
 
-55 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
+87 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
 (`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
-tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama.
+tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama, çağrı
+sınıflandırma ve çağrı kaydı sonucunun eşlenmesi, doğrulama kodu bulma
+(tutar, sipariş numarası, tarih ve saat yanlış pozitif sayılmıyor), rapordaki
+numara/e-posta/IP/anahtar maskeleme.
 
 > Windows'ta `PATH` içinde tırnak veya bozuk girdi varsa Gradle test worker'ı
 > "Could not find or load main class" ile düşer. Derleme etkilenmez, yalnızca
@@ -530,6 +598,45 @@ Rolü sıfırlamak için uygulama verisini temizle:
 adb shell pm clear com.mtlive.mnotify
 ```
 
+### Güncellemeyi köprüden gönderme
+
+Bilgisayarda tek USB yuvası varsa: yeni sürümü kabloyla bir telefona kur,
+sonra o telefonda **Ayarlar → Sürüm → Bu sürümü diğer telefona gönder**.
+APK 48 KB'lık parçalar halinde mevcut bağlantıdan gider (WiFi'da saniyeler,
+klasik Bluetooth'ta birkaç dakika; BLE üzerinden gönderilmez).
+
+Alan taraf boyutu, SHA-256'yı, paket adını ve imzayı kendisininkiyle
+karşılaştırır, sonra `PackageInstaller` ile kurar:
+
+- **Android 12+** (`UPDATE_PACKAGES_WITHOUT_USER_ACTION`): alan telefonda
+  MNotify için "bilinmeyen uygulama yükleme" izni bir kez açıldıysa kendi
+  güncellemesini **sormadan** kurar. İzin kapalıysa sistem onay ekranı açar.
+  (Android 14 emülatörde ikisi de denendi.) Sürüm bölümünde bu izne giden
+  düğme var.
+- **Android 10** (LG G7): her seferinde sistem onay ekranı açılır.
+
+Onay gerektiğinde uygulama ekrandaysa onay ekranı doğrudan, değilse
+"Güncelleme hazır" bildirimiyle gelir.
+
+Güncelleme süreci öldürüyor; `MY_PACKAGE_REPLACED` servisi yeniden başlatır.
+Gönderen taraf, karşı telefon yeni kimlikle bağlanınca "Diğer telefon
+güncellendi" yazar. Farklı bilgisayarda (başka debug anahtarıyla) derlenmiş
+APK reddedilir; sistem de zaten kurmaz.
+
+### Sorun raporu
+
+**Ayarlar → Sorun raporu → Raporu paylaş** bu telefonun ve bağlıysa
+diğerinin raporunu tek `.txt` dosyasında paylaşım menüsüne verir. İçinde:
+durum özeti (rol, taşıyıcı, izinler, pil muafiyeti, SIM'ler), uygulamanın
+kendi tanı günlüğü (`filesDir/diag.log`, en çok 1500 satır; bağlantı
+denemeleri, kopmalar, el sıkışma, çökmeler) ve logcat'teki uyarı/hata ile
+çökme satırları. Uygulama logcat'te yalnızca kendi satırlarını görebiliyor.
+
+Mesaj metni ve kişi adı günlüğe hiç yazılmıyor. Paylaşmadan önce rapor
+ayıklanıyor: 9–15 haneli numaralar son iki hane dışında, e-postalar,
+genel IP adresleri, Bluetooth adreslerinin ilk beş baytı ve eşleşme
+anahtarı maskeleniyor.
+
 ## İzinler
 
 | İzin | Rol | Neden |
@@ -543,6 +650,10 @@ adb shell pm clear com.mtlive.mnotify
 | `ANSWER_PHONE_CALLS` | Server | Uzaktan çağrı cevaplama ve kapatma |
 | `CALL_PHONE` | Server | Uzaktan arama başlatma (`placeCall`) |
 | `BLUETOOTH_CONNECT` | İkisi | Hotspot kapalıyken RFCOMM yedeği (API 31+) |
+| `BLUETOOTH_SCAN` (`neverForLocation`) | Client | Deneysel BLE: sunucu ilanını bulmak (API 31+) |
+| `BLUETOOTH_ADVERTISE` | Server | Deneysel BLE: ilan yapmak (API 31+) |
+| `REQUEST_INSTALL_PACKAGES` | İkisi | Diğer telefondan gelen güncellemeyi kurmak |
+| `UPDATE_PACKAGES_WITHOUT_USER_ACTION` | İkisi | Android 12+ kendi güncellemesini sormadan kurmak |
 | `INTERNET` | İkisi | TCP soket |
 | `ACCESS_NETWORK_STATE` | Client | Ağ geçidi IP'sini bulmak |
 | `WAKE_LOCK` | İkisi | Uykuda soketi ayakta tutmak |
@@ -581,14 +692,24 @@ ayakta kalması için izinler kadar önemli. Kullanıcı reddederse uygulama yin
   bir kez bağlandıktan sonra aday olur). RFCOMM bant genişliği WiFi'nin çok
   altında, büyük `backlog` ve rehber senkronu belirgin şekilde yavaş. Menzil de
   kısa.
-- **İnternet paylaşımını uygulama açamıyor.** Hotspot ve Bluetooth tethering
-  `TETHER_PRIVILEGED`, karşı cihazı PAN'a bağlamak `BLUETOOTH_PRIVILEGED`
-  ister; ikisi de sistem izni. Hotspot'tayken mobil veri zaten paylaşılıyor,
-  aynı WiFi'da interneti router veriyor. Bluetooth'tayken SIM'li telefonda
-  Bluetooth internet paylaşımı, ikinci telefonda o cihaz için "İnternet
-  erişimi" açık olmalı; bir kez ayarlanınca kalıyor. Ayarlardaki **İnternet
-  paylaşımı** bölümü her rolde doğru sistem ekranına götürür; istemci
-  Bluetooth'la bağlıyken interneti yoksa ana ekranda uyarır.
+- **Hotspot'u uygulama açamıyor, Bluetooth paylaşımını yalnızca açık
+  tutabiliyor.** Hotspot `TETHER_PRIVILEGED`, karşı cihazı PAN'a bağlamak
+  `BLUETOOTH_PRIVILEGED` ister; ikisi de sistem izni. Hotspot'tayken mobil
+  veri zaten paylaşılıyor, aynı WiFi'da interneti router veriyor.
+  Bluetooth'tayken SIM'li telefonda Bluetooth internet paylaşımı, ikinci
+  telefonda o cihaz için "İnternet erişimi" açık olmalı. Android paylaşım
+  anahtarını kalıcı tutmuyor (Bluetooth kapanıp açılınca, telefon yeniden
+  başlayınca kapalı gelir); sunucuda **Bluetooth paylaşımını açık tut**
+  açıksa `Tether` dakikada bir ve Bluetooth her açıldığında bakıp gizli
+  `BluetoothPan.setBluetoothTethering` ile geri açar. Android 10'da
+  `BLUETOOTH_ADMIN` yetiyor (LG'de denendi); Android 13'ten itibaren sistem
+  iznine bağlandı, orada ayar ekranı "izin vermiyor" der. Paylaşım
+  kapandığında ikinci telefonun PAN bağlantısı düşer ve geri açılması onu
+  kendiliğinden bağlamaz: bağlantıyı yalnızca internet alan taraf
+  başlatabiliyor. Açılıp kapanmalar ve PAN bağlanıp kopmaları sorun
+  raporuna `[paylaşım]` etiketiyle düşer. Ayarlardaki **İnternet paylaşımı**
+  bölümü her rolde doğru sistem ekranına götürür; istemci Bluetooth'la
+  bağlıyken interneti yoksa ana ekranda uyarır.
 - **Çağrı kontrolü üretici katmanına takılabilir.** `acceptRingingCall()` ve
   `endCall()` API 29'da deprecate edildi; yerlerine gelen `InCallService` yolu
   varsayılan telefon uygulaması olmayı gerektiriyor. `ANSWER_PHONE_CALLS` ile
@@ -601,7 +722,20 @@ ayakta kalması için izinler kadar önemli. Kullanıcı reddederse uygulama yin
 - **Anahtar tekrar oynatmaya karşı korur, oturumu şifrelemez.** Her bağlantıda
   yeni nonce üretildiği için kaydedilmiş bir el sıkışma tekrar kullanılamaz,
   ancak açık oturuma araya girip komut enjekte etmeye karşı koruma yok.
-- **Tek SIM.** Çift SIM cihazlarda hangi hattan gönderileceği seçilemiyor.
+- **Çift SIM gerçek cihazda denenmedi.** Test cihazı tek SIM; kod tek SIM'de
+  hiçbir olaya hat bilgisi eklemiyor. Android 10'da arama hattının hesabı
+  yuva sırasıyla tahmin ediliyor, üretici sırayı farklı tutarsa hat zorlanmaz.
+- **Karşı tarafın çaldığı ve meşgul ayrımı yok.** İkisi de ayrıcalıklı
+  `READ_PRECISE_PHONE_STATE` istiyor. Giden çağrının cevaplanmadığı ancak
+  çağrı bitince, çağrı kaydındaki süreden anlaşılıyor.
+- **BLE taşıyıcısı deneysel.** Klasik Bluetooth'tan az pil harcadığı ölçülmedi
+  ve kesin değil: Android'in düşük güç bağlantı aralığı 100–125 ms, yani
+  merkez cihaz saniyede 8–10 kez uyanıyor; boştaki RFCOMM bağlantısı sniff
+  kipinde daha seyrek uyanabiliyor. Bant genişliği düşük, ilk eşitleme
+  yavaş; APK ve rapor bu yoldan gitmiyor. İki telefonda da açılmalı,
+  istemci Android 12+ istiyor (öncesinde LE taraması konum izni ister),
+  ilk bağlantıda LE eşleşme onayı sorulabilir. Nitelikler şifreli erişim
+  istediği için trafik bağlantı katmanında şifreli.
 - **Hotspot pil tüketimi.** Sunucu telefonun günü çıkarması için geniş batarya
   veya powerbank gerekebilir.
 - **Üretici kısıtları.** Xiaomi, Huawei, Oppo gibi markalarda ADB komutlarına ek
@@ -665,19 +799,27 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
     │       │   ├── Core.kt          Prefs, Auth, Journal, Bus, Notif
     │       │   ├── Chats.kt         istemcide konuşma, çağrı ve rehber deposu
     │       │   ├── Link.kt          taşıyıcı soyutlaması (TCP / Bluetooth)
+    │       │   ├── Ble.kt           deneysel BLE taşıyıcısı (GATT sunucu/istemci)
+    │       │   ├── Sims.kt          çift SIM: hatlar, hat başına çağrı dinleyicisi
+    │       │   ├── Tether.kt        Bluetooth internet paylaşımını açık tutma
+    │       │   ├── ApkShare.kt      APK'yı köprüden gönderme ve kurma
+    │       │   ├── Diag.kt          App, tanı günlüğü, sorun raporu
+    │       │   ├── Scrub.kt         rapordaki numara/e-posta/IP/anahtar maskeleme
+    │       │   ├── Otp.kt           SMS'te doğrulama kodu bulma
     │       │   ├── Pairing.kt       QR yükü: anahtar + adres + port
     │       │   ├── Qr.kt            kare kod üretimi ve kamera okuyucu
     │       │   ├── Discovery.kt     mDNS ilanı ve keşfi
     │       │   ├── Theme.kt         Material 3 renk şeması
-    │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver
+    │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver, CopyReceiver
     │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
     │       │   └── MainActivity.kt  Compose arayüz, rol seçimi
     │       ├── res/
     │       │   ├── drawable/        vektör ikonlar (launcher + bildirim)
     │       │   ├── mipmap-anydpi-v26/
-    │       │   └── values/
-    │       └── (src/test/)          AuthTest, ChatsTest — saf JVM
+    │       │   ├── values/
+    │       │   └── xml/share_paths.xml  rapor paylaşımı (FileProvider)
+    │       └── (src/test/)          Auth, Pairing, Chats, Calls, Otp, Scrub — saf JVM
     ├── gradle/wrapper/              wrapper 8.12 (JAR dahil)
     ├── gradlew  gradlew.bat
     ├── build.gradle.kts
@@ -704,6 +846,12 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 | Yeni taşıyıcı eklemek | `Link.kt` + iki servisin accept/connect kısmı |
 | Taşıyıcı sırası / geri çekilme | `ClientService.connect()` |
 | Sunucu keşfi | `Discovery.kt` |
+| Çağrı sonucu (reddedildi, süre) | `ServerService.scanCallLog()` + `Calls.onResult()` |
+| Çift SIM | `Sims.kt` |
+| Bluetooth paylaşımını açık tutma | `Tether.kt` |
+| Kod kopyalama | `Otp.kt` + `Notif.chat()` + `CopyReceiver` |
+| Güncelleme aktarımı | `ApkShare.kt` |
+| Tanı günlüğü ve rapor | `Diag.kt` + `Scrub.kt` |
 
 ## Notlar
 
