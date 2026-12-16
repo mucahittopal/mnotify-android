@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,6 +86,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -656,6 +658,11 @@ fun ClientScreen(onRoleReset: () -> Unit) {
     val chat = remember(tick, current) {
         current?.takeIf { it.isNotBlank() }?.let { Chats.get(it) }
     }
+    // Her tazelemede yeni liste: Chat nesnesi aynı kaldığı için konuşma ekranı
+    // atlanıyor, açıkken gelen mesaj görünmüyordu.
+    val lines = remember(tick, current) {
+        current?.takeIf { it.isNotBlank() }?.let { Chats.lines(it) }.orEmpty()
+    }
 
     // Açılan konuşma okunmuş sayılır, bildirimi de kalkar.
     LaunchedEffect(current, tick) {
@@ -722,7 +729,7 @@ fun ClientScreen(onRoleReset: () -> Unit) {
                 if (tab == 0) ChatList(remember(tick) { Chats.all() }) { open = it }
                 else CallList(remember(tick) { Calls.all() }) { open = it }
             } else {
-                ChatThread(current, chat)
+                ChatThread(current, chat, lines)
             }
         }
     }
@@ -989,7 +996,7 @@ private fun ColumnScope.CallList(calls: List<Calls.Entry>, onOpen: (String) -> U
 
 /** key boş ise yeni konuşma: numara elle girilir ya da rehberden seçilir. */
 @Composable
-private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
+private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, lines: List<Chats.Line>) {
     var to by remember(key) { mutableStateOf(chat?.addr ?: "") }
     var body by remember(key) { mutableStateOf("") }
     var failed by remember(key) { mutableStateOf(false) }
@@ -1028,8 +1035,28 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
         }
     }
 
-    val lines = chat?.lines.orEmpty().toList()
-    LazyColumn(Modifier.weight(1f), reverseLayout = true) {
+    // Ters listede son öğe en üstte; o göründüyse konuşmanın başına gelindi
+    // ve SIM'li telefondan bir sayfa daha eskisi istenir. Görünürlük çizimden
+    // okunuyor: sayfa gelip başlık ekrandan çıkınca istek de duruyor.
+    val list = remember(key) { LazyListState() }
+    val atTop by remember(list) {
+        derivedStateOf {
+            val info = list.layoutInfo
+            info.totalItemsCount > 0 &&
+                    info.visibleItemsInfo.lastOrNull()?.index == info.totalItemsCount - 1
+        }
+    }
+    val more = chat?.more == true
+    var retry by remember(key) { mutableIntStateOf(0) }
+    LaunchedEffect(key, atTop, more, retry) {
+        if (chat == null || !atTop || !more) return@LaunchedEffect
+        ClientService.askOlder(chat)
+        // Cevap gelmezse (bağlantı koptu) bir süre sonra yeniden.
+        delay(Chats.ASK_MS)
+        retry++
+    }
+
+    LazyColumn(Modifier.weight(1f), state = list, reverseLayout = true) {
         items(lines.size) { i ->
             val at = lines.size - 1 - i
             val line = lines[at]
@@ -1037,6 +1064,7 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
             if (at == 0 || dayOf(lines[at - 1].ts) != dayOf(line.ts)) DayChip(line.ts)
             Bubble(line, multi)
         }
+        if (chat != null) item(key = "older") { OlderHeader(more) }
     }
 
     if (failed) Text(
@@ -1085,6 +1113,24 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?) {
             },
             Modifier.size(48.dp)
         ) { Icon(Icons.AutoMirrored.Filled.Send, "Gönder") }
+    }
+}
+
+/** Konuşmanın en üstü: daha eskisi yükleniyor mu, başa mı gelindi. */
+@Composable
+private fun OlderHeader(more: Boolean) {
+    val text = when {
+        !more -> "Konuşmanın başı"
+        !ClientService.connected -> "Bağlanınca daha eski mesajlar yüklenir"
+        ClientService.peerApp.isBlank() -> "Eski mesajlar için SIM'li telefondaki MNotify'ı güncelle"
+        else -> "Daha eski mesajlar yükleniyor…"
+    }
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

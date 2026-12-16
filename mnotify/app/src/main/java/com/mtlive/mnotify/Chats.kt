@@ -68,7 +68,21 @@ object Chats {
 
         /** En yeni gelen mesaj; bildirimdeki "Kodu kopyala" buna bakıyor. */
         val lastIn: Line? get() = lines.lastOrNull { !it.out }
+
+        /**
+         * SIM'li telefonda bundan eski mesaj olabilir mi. İlk cevaba kadar
+         * bilinmiyor, var sayılıyor; sunucu "daha yok" deyince false.
+         */
+        var more = true
+
+        /** Eski mesaj isteğinin gittiği an; cevap gelince 0. */
+        var askedAt = 0L
+
+        fun loading(now: Long): Boolean = askedAt != 0L && now - askedAt < ASK_MS
     }
+
+    /** Eski mesaj isteği cevapsız kalırsa (bağlantı koptu) bu süreden sonra yeniden sorulur. */
+    const val ASK_MS = 12_000L
 
     private val map = LinkedHashMap<String, Chat>()
 
@@ -117,6 +131,37 @@ object Chats {
         return chat
     }
 
+    /**
+     * Konuşmanın başına gelindi. Sunucudan daha eskisi istenecekse en eski
+     * satırın zamanı döner, istenmeyecekse null: sunucu "daha yok" demiş ya
+     * da istek hâlâ yolda. Konuşma başına aynı anda tek istek.
+     *
+     * Geçmiş bağlanınca yalnızca birkaç günlük geliyor ([Prefs.historyDays]);
+     * konuşmanın gerisi açıldıkça sayfa sayfa iniyor.
+     */
+    @Synchronized
+    fun olderBefore(k: String, now: Long): Long? {
+        val c = map[k] ?: return null
+        if (!c.more || c.loading(now)) return null
+        c.askedAt = now
+        return c.lines.firstOrNull()?.ts ?: now
+    }
+
+    /** İstek gönderilemedi; bir sonraki bakışta yeniden denensin. */
+    @Synchronized
+    fun olderFailed(k: String) {
+        map[k]?.askedAt = 0
+    }
+
+    /** Sunucunun cevabı geldi; satırlar [add] ile önceden eklenmiş olmalı. */
+    @Synchronized
+    fun olderDone(addr: String, more: Boolean) {
+        val c = map[key(addr)] ?: return
+        c.more = more
+        c.askedAt = 0
+        Stores.changed()
+    }
+
     /** Bildirim açan gelen mesaj: konuşma okunmamış sayılır. */
     @Synchronized
     fun bump(addr: String) {
@@ -143,6 +188,15 @@ object Chats {
 
     @Synchronized
     fun get(k: String): Chat? = map[k]
+
+    /**
+     * Konuşmanın satırlarının kopyası. Arayüz her tazelemede yeni liste
+     * almalı: aynı [Chat] nesnesini geçmek Compose'un ekranı atlamasına yol
+     * açıyordu (açık konuşmaya gelen mesaj görünmüyordu). Kilit altında, çünkü
+     * soket thread'i aynı anda ekliyor olabilir.
+     */
+    @Synchronized
+    fun lines(k: String): List<Line> = map[k]?.lines?.toList().orEmpty()
 
     /** Rehber sonradan geldiğinde adsız kalmış konuşmaları doldurur. */
     @Synchronized

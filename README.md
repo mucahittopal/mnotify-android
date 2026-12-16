@@ -52,6 +52,7 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Rehberden gönderen ismini çözme | ✅ |
 | İkinci telefondan SMS gönderme | ✅ |
 | Son 3 günün mesaj geçmişini senkronize etme | ✅ |
+| Eski konuşmalar ve konuşmanın tamamı (sayfa sayfa, açıldıkça) | ✅ |
 | Gelen çağrı bildirimi (arayan numara ve isim) | ✅ |
 | Bağlantı koptuğunda otomatik yeniden bağlanma | ✅ |
 | Yeniden başlatmada otomatik açılma | ✅ |
@@ -172,8 +173,10 @@ kayıt kaybolmaz.
 
 **ClientService** sonsuz döngüde bağlanmayı dener, kopunca 3 saniye bekleyip
 tekrar dener; anahtar reddedilmişse 15 saniye bekler. Bağlandığında önce
-`resume` ile birikenleri, sonra `sync` ile son 3 günün SMS geçmişini çeker.
-En son işlediği `seq` değerini `SharedPreferences`'a yazar.
+`resume` ile birikenleri, sonra `sync` ile son 3 günün SMS geçmişini, `threads`
+ile her konuşmanın en yeni mesajını çeker. Bir konuşmanın daha eskisi açılınca
+`history` ile 50'şer iner. En son işlediği `seq` değerini `SharedPreferences`'a
+yazar.
 
 **Taşıyıcı** iki seçenekli: TCP ve Bluetooth RFCOMM. Protokol (el sıkışma dahil)
 taşıyıcıdan bağımsız — ikisi de `Link` arayüzünü konuşur, aynı JSONL akar.
@@ -394,6 +397,8 @@ edilmez, uyarı gösterilir.
 {"t":"call",    "seq":145, "number":"+90...", "name":"Ahmet", "state":"RINGING", "sim":0}
 {"t":"call_result", "seq":146, "number":"+90...", "name":"Ahmet", "date":0, "type":5, "dur":0, "sim":0}
 {"t":"backlog", "items":[{"addr":"...","name":"...","body":"...","ts":0,"out":false,"sim":1}]}
+{"t":"threads", "items":[ /* backlog biçiminde, konuşma başına en yeni mesaj */ ]}
+{"t":"history", "addr":"+90...", "items":[ /* backlog biçiminde, yeniden eskiye */ ], "more":true}
 {"t":"error",   "detail":"..."}
 {"t":"status",  "batt":72, "charging":true, "signal":3, "call":0}
 {"t":"contacts","items":[{"n":"Ahmet Yılmaz","p":"+90..."}]}
@@ -428,7 +433,8 @@ yapılan giden çağrı için `PHONE_STATE` doğrudan `OFFHOOK` yayınlar. İste
 bu çağrılar listeye hiç girmiyordu.
 
 Kalıcı olayların (`sms_in`, `sms_out`, `call`, `call_result`) artan bir `seq`
-alanı vardır. `backlog`, `status` ve `sims` anlıktır, `seq` taşımaz.
+alanı vardır. `backlog`, `threads`, `history`, `status` ve `sims` anlıktır,
+`seq` taşımaz.
 
 `status` aynı zamanda nabız görevi görüyor: 20 saniyede bir gidiyor ve soketin
 ölmesini engelliyor. Eski `ping` mesajının yerini aldı — bilgi taşıdığı için
@@ -453,6 +459,8 @@ yapmaz: nabız çağrıdan hemen önce hesaplanıp ondan sonra ulaşmış olabil
 {"t":"resume",      "since":142}
 {"t":"sync",        "since":1735689600000}
 {"t":"contacts_sync"}
+{"t":"threads",     "limit":100}
+{"t":"history",     "addr":"+90...", "before":1735689600000, "limit":50}
 ```
 
 `sim` verilmezse ya da tek SIM varsa telefon kendi varsayılan hattını kullanır.
@@ -489,10 +497,21 @@ yutmaya yetiyordu.
 `sync` ise sunucunun SMS veritabanından geçmişi çeker. İkisi farklı kaynak.
 `contacts_sync` rehberi çeker (en fazla 2000 kayıt, tek mesajda).
 
-İstemci bağlandığında üçünü de sırayla gönderir. Rehber istemcide bellekte
-tutulur, her bağlantıda tazelenir; kalıcı kayıt SIM'li telefonun kendi
-rehberidir. Giden mesajlarda sunucu isim göndermediği için isim bu kopyadan
-çözülür.
+`sync` yalnızca son birkaç günü getiriyor (Ayarlar → Geçmiş, varsayılan 3);
+eskisini her bağlantıda taşımak Bluetooth'ta yavaş olurdu. Onun yerine
+`threads` her konuşmanın en yeni mesajını verir (en yeni 100 konuşma), böylece
+haftalardır yazışılmamış kişiler de listede görünür. Konuşma açılıp başına
+gelinince istemci `history` ile `before` (elindeki en eski mesajın zamanı)
+öncesini ister; sunucu konuşmayı istemci gibi numaranın son 9 hanesiyle bulur
+(+90 ve 0 ile iki ayrı thread'e düşmüş yazışma birleşir), `more` daha eskisi
+kaldı mı der. Taslaklar hiçbir sorguda gelmez; gönderilemeyen ve kuyruktaki
+giden mesajlar giden sayılır. Eski sunucu bu iki komutu tanımadığı için yok
+sayar; istemci kimlik bildirmeyen sunucuya `history` göndermez.
+
+İstemci bağlandığında `resume`, `sync`, `contacts_sync`, `threads` sırasıyla
+gönderir. Rehber istemcide bellekte tutulur, her bağlantıda tazelenir; kalıcı
+kayıt SIM'li telefonun kendi rehberidir. Giden mesajlarda sunucu isim
+göndermediği için isim bu kopyadan çözülür.
 
 Protokol kasıtlı olarak düz metin ve şemasız. Yeni bir mesaj tipi eklemek için
 `ServerService.cmd()` veya `ClientService.dispatch()` içindeki `when` bloğuna

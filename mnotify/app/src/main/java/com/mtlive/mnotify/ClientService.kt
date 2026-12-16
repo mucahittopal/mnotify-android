@@ -12,6 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.PrintWriter
 import java.net.InetSocketAddress
@@ -144,6 +145,24 @@ class ClientService : Service() {
                 }
             }
             return true
+        }
+
+        /** Konuşma sayfası başına bir istekte gelen eski mesaj sayısı. */
+        private const val PAGE = 50
+
+        /**
+         * Konuşmanın daha eski mesajlarını ister. İstek yoldaysa, sunucu "daha
+         * yok" demişse ya da SIM'li telefondaki sürüm bunu bilmiyorsa bir şey
+         * yapmaz. Eski sürüm kimlik bildirmiyor; [peerApp] boşsa istek
+         * cevapsız kalırdı.
+         */
+        fun askOlder(chat: Chats.Chat) {
+            if (!connected || peerApp.isBlank()) return
+            val k = Chats.key(chat.addr)
+            val before = Chats.olderBefore(k, System.currentTimeMillis()) ?: return
+            if (!send(msg("history", "addr" to chat.addr, "before" to before, "limit" to PAGE))) {
+                Chats.olderFailed(k)
+            }
         }
 
         /**
@@ -463,6 +482,8 @@ class ClientService : Service() {
             )
         )
         send(msg("contacts_sync"))
+        // Geçmiş penceresinden eski konuşmalar da listede görünsün; eski sunucu yok sayar.
+        send(msg("threads", "limit" to 100))
 
         // Okuma zaman aşımı olmadan yarı açık soket üzerinde readLine() sonsuza
         // kadar blokluyordu: WiFi uykuya dalıp bağlantı sessizce ölünce servis
@@ -575,6 +596,18 @@ class ClientService : Service() {
         listOf("Bağlı - $peer", statusLine()).filter { it.isNotBlank() }.joinToString(" - ")
     )
 
+    /** backlog, threads ve history aynı biçimde SMS taşıyor. */
+    private fun addSms(a: JSONArray) {
+        for (i in 0 until a.length()) {
+            val e = a.optJSONObject(i) ?: continue
+            Chats.add(
+                e.optString("addr"), e.optString("name"),
+                e.optString("body"), e.optBoolean("out"), e.optLong("ts"),
+                e.optInt("sim", -1)
+            )
+        }
+    }
+
     private fun dispatch(o: JSONObject, kind: String) {
         // Günlükten gelen her olayın sıra numarası var; nerede kaldığımızı buradan biliyoruz.
         o.optLong("seq").takeIf { it > 0 }?.let { Prefs.setSeq(this, it) }
@@ -615,16 +648,14 @@ class ClientService : Service() {
                 o.optString("to"), "", o.optString("body"), true, o.optLong("ts"), o.optInt("sim", -1)
             )
 
-            // Bağlantı kurulunca gelen SMS geçmişi. Bildirim açmaz, sadece doldurur.
-            "backlog" -> o.optJSONArray("items")?.let { a ->
-                for (i in 0 until a.length()) {
-                    val e = a.optJSONObject(i) ?: continue
-                    Chats.add(
-                        e.optString("addr"), e.optString("name"),
-                        e.optString("body"), e.optBoolean("out"), e.optLong("ts"),
-                        e.optInt("sim", -1)
-                    )
-                }
+            // Bağlantı kurulunca gelen SMS geçmişi ve her konuşmanın en yeni
+            // mesajı. Bildirim açmaz, sadece doldurur.
+            "backlog", "threads" -> o.optJSONArray("items")?.let { addSms(it) }
+
+            // Açık konuşmanın istenen eski sayfası.
+            "history" -> {
+                o.optJSONArray("items")?.let { addSms(it) }
+                Chats.olderDone(o.optString("addr"), o.optBoolean("more"))
             }
 
             // Rehber kopyası. Bellekte durur, her bağlantıda tazelenir.

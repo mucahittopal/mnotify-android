@@ -373,6 +373,22 @@ class ServerService : Service() {
                     msg("backlog", "items" to backlog(o.optLong("since", 0))).toString()
                 )
 
+                // Bir konuşmanın daha eski mesajları; istemci konuşmanın başına
+                // gelince sayfa sayfa ister.
+                "history" -> peer.write(
+                    history(
+                        o.optString("addr"),
+                        o.optLong("before", System.currentTimeMillis()),
+                        o.optInt("limit", 50).coerceIn(1, 200)
+                    ).toString()
+                )
+
+                // Geçmiş penceresinden eski konuşmalar da listede görünsün diye
+                // her konuşmanın en yeni mesajı.
+                "threads" -> peer.write(
+                    msg("threads", "items" to threads(o.optInt("limit", 100).coerceIn(1, 300))).toString()
+                )
+
                 // Rehberin tamamı. Günlüğe yazılmaz, her bağlantıda tazeleniyor.
                 "contacts_sync" -> peer.write(
                     msg("contacts", "items" to contacts()).toString()
@@ -513,36 +529,114 @@ class ServerService : Service() {
         return arr
     }
 
+    private val smsCols = arrayOf(
+        Telephony.Sms.ADDRESS, Telephony.Sms.BODY,
+        Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.SUBSCRIPTION_ID,
+        Telephony.Sms.THREAD_ID
+    )
+
+    /** İmleçteki satır, [smsCols] sırasıyla; backlog, history ve threads aynı biçimde. */
+    private fun smsJson(c: android.database.Cursor, slotOf: Map<Int, Int>): JSONObject {
+        val addr = c.getString(0) ?: ""
+        return JSONObject()
+            .put("addr", addr)
+            .put("name", Contacts.name(this, addr))
+            .put("body", c.getString(1) ?: "")
+            .put("ts", c.getLong(2))
+            // Gönderilemeyen ve kuyruktaki giden mesajlar da bizim yazdığımız.
+            .put("out", c.getInt(3) != Telephony.Sms.MESSAGE_TYPE_INBOX)
+            .sim(slotOf[c.getInt(4)] ?: -1)
+    }
+
+    /** Taslaklar mesaj değil; hiçbir sorguda gelmesin. */
+    private val notDraft = "${Telephony.Sms.TYPE} != ${Telephony.Sms.MESSAGE_TYPE_DRAFT}"
+
+    /** Abonelik numarasından yuvaya; yalnızca çift SIM'de anlamlı. */
+    private fun slotMap(): Map<Int, Int> =
+        Sims.list(this).takeIf { it.size >= 2 }?.associate { it.subId to it.slot }.orEmpty()
+
     private fun backlog(since: Long): JSONArray {
         val arr = JSONArray()
-        // Abonelik numarasından yuvaya; yalnızca çift SIM'de anlamlı.
-        val slotOf = Sims.list(this).takeIf { it.size >= 2 }?.associate { it.subId to it.slot }.orEmpty()
+        val slotOf = slotMap()
         try {
             contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                arrayOf(
-                    Telephony.Sms.ADDRESS, Telephony.Sms.BODY,
-                    Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.SUBSCRIPTION_ID
-                ),
-                "${Telephony.Sms.DATE} > ?",
+                Telephony.Sms.CONTENT_URI, smsCols,
+                "${Telephony.Sms.DATE} > ? AND $notDraft",
                 arrayOf(since.toString()),
                 "${Telephony.Sms.DATE} DESC LIMIT 200"
             )?.use {
-                while (it.moveToNext()) {
-                    val addr = it.getString(0) ?: ""
-                    arr.put(
-                        JSONObject()
-                            .put("addr", addr)
-                            .put("name", Contacts.name(this, addr))
-                            .put("body", it.getString(1) ?: "")
-                            .put("ts", it.getLong(2))
-                            .put("out", it.getInt(3) == Telephony.Sms.MESSAGE_TYPE_SENT)
-                            .sim(slotOf[it.getInt(4)] ?: -1)
-                    )
-                }
+                while (it.moveToNext()) arr.put(smsJson(it, slotOf))
             }
         } catch (e: Exception) {
             Diag.err("sms", "geçmiş okunamadı", e, withMessage = false)
+        }
+        return arr
+    }
+
+    /**
+     * Bir konuşmanın [before]'dan eski mesajları, yeniden eskiye en çok [limit]
+     * tane. Konuşma istemcideki gibi numaranın son 9 hanesiyle bulunuyor: aynı
+     * kişi +90 ve 0 ile iki ayrı thread'e düşmüş olabilir, ikisi de gelir.
+     * "more" daha eskisi kaldı mı.
+     */
+    private fun history(addr: String, before: Long, limit: Int): JSONObject {
+        val arr = JSONArray()
+        var more = false
+        try {
+            val k = Chats.key(addr)
+            val threads = HashSet<Long>()
+            contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.THREAD_ID), null, null, null
+            )?.use {
+                while (it.moveToNext()) {
+                    if (Chats.key(it.getString(0) ?: "") == k) threads += it.getLong(1)
+                }
+            }
+            if (threads.isNotEmpty()) {
+                val slotOf = slotMap()
+                contentResolver.query(
+                    Telephony.Sms.CONTENT_URI, smsCols,
+                    "${Telephony.Sms.THREAD_ID} IN (${threads.joinToString(",")}) " +
+                            "AND ${Telephony.Sms.DATE} < ? AND $notDraft",
+                    arrayOf(before.toString()),
+                    "${Telephony.Sms.DATE} DESC LIMIT ${limit + 1}"
+                )?.use {
+                    while (it.moveToNext()) {
+                        if (arr.length() == limit) {
+                            more = true
+                            break
+                        }
+                        arr.put(smsJson(it, slotOf))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Diag.err("sms", "konuşma geçmişi okunamadı", e, withMessage = false)
+        }
+        return msg("history", "addr" to addr, "items" to arr, "more" to more)
+    }
+
+    /**
+     * Her konuşmanın en yeni mesajı, en yeni [limit] konuşma. Geçmiş penceresi
+     * birkaç gün; bundan eski konuşmalar listede hiç görünmüyordu.
+     */
+    private fun threads(limit: Int): JSONArray {
+        val arr = JSONArray()
+        val seen = HashSet<String>()
+        val slotOf = slotMap()
+        try {
+            contentResolver.query(
+                Telephony.Sms.CONTENT_URI, smsCols, notDraft, null,
+                "${Telephony.Sms.DATE} DESC"
+            )?.use {
+                var scanned = 0
+                while (seen.size < limit && scanned++ < 5000 && it.moveToNext()) {
+                    if (seen.add(Chats.key(it.getString(0) ?: ""))) arr.put(smsJson(it, slotOf))
+                }
+            }
+        } catch (e: Exception) {
+            Diag.err("sms", "konuşma listesi okunamadı", e, withMessage = false)
         }
         return arr
     }

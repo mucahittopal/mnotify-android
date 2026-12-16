@@ -1,6 +1,8 @@
 package com.mtlive.mnotify
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -261,5 +263,54 @@ class ChatsTest {
         val c = Chats.get(Chats.key("+905321234567"))!!
         assertEquals(1, c.lines.size)
         assertEquals(0, c.lines[0].sim)
+    }
+
+    @Test
+    fun `eski mesaj isteği en eski satırdan geriye gidiyor`() {
+        Chats.add("+905321234567", "", "yeni", false, 5000)
+        Chats.add("+905321234567", "", "eski", true, 3000)
+        val k = Chats.key("+905321234567")
+        assertEquals(3000L, Chats.olderBefore(k, 100_000))
+    }
+
+    @Test
+    fun `istek yoldayken ikincisi gitmiyor, süre dolunca yeniden soruluyor`() {
+        Chats.add("05321234567", "", "a", false, 5000)
+        val k = Chats.key("05321234567")
+        assertEquals(5000L, Chats.olderBefore(k, 100_000))
+        assertNull(Chats.olderBefore(k, 100_000 + Chats.ASK_MS - 1))
+        assertEquals(5000L, Chats.olderBefore(k, 100_000 + Chats.ASK_MS))
+    }
+
+    @Test
+    fun `gönderilemeyen istek hemen yeniden denenebiliyor`() {
+        Chats.add("05321234567", "", "a", false, 5000)
+        val k = Chats.key("05321234567")
+        Chats.olderBefore(k, 100_000)
+        Chats.olderFailed(k)
+        assertEquals(5000L, Chats.olderBefore(k, 100_001))
+    }
+
+    @Test
+    fun `sunucu daha yok deyince bir daha sorulmuyor`() {
+        Chats.add("+905321234567", "", "a", false, 5000)
+        val k = Chats.key("+905321234567")
+        Chats.olderBefore(k, 100_000)
+        // Cevap numaranın başka yazımıyla gelse de aynı konuşmaya işlenir.
+        Chats.add("05321234567", "", "en eski", false, 1000)
+        Chats.olderDone("05321234567", more = false)
+        val c = Chats.get(k)!!
+        assertEquals(listOf("en eski", "a"), c.lines.map { it.body })
+        assertFalse(c.loading(100_001))
+        assertNull(Chats.olderBefore(k, 200_000))
+    }
+
+    @Test
+    fun `sayfa geldikçe bir sonraki istek yeni en eskiden başlıyor`() {
+        Chats.add("TURKCELL", "", "son", false, 9000)
+        Chats.olderBefore("TURKCELL", 100_000)
+        Chats.add("TURKCELL", "", "orta", false, 4000)
+        Chats.olderDone("TURKCELL", more = true)
+        assertEquals(4000L, Chats.olderBefore("TURKCELL", 100_001))
     }
 }
