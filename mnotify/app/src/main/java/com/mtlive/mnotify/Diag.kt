@@ -184,10 +184,24 @@ object Diag {
             add("Son hata", ClientService.authError ?: "-")
             add("SIM'li telefonun sürümü", ClientService.peerApp.ifBlank { "bilinmiyor" })
         }
+        if (role == "client") {
+            add("SIM'li telefonun yetenekleri", Remote.caps.sorted().joinToString(",").ifBlank { "bildirmiyor" })
+            add("SIM'li telefonun yetkileri", Remote.flags.sorted().joinToString(",").ifBlank { "-" })
+        }
         if (role == "server") {
             add("İstemciler", Bus.describe().ifBlank { "yok" })
             add("Bluetooth paylaşımı", Tether.status)
+            add("SMS yazma", "varsayılan=${Sms.isDefault(c)} izin=${Sms.writeOp(c)}")
+            add("Arama tarama rolü", Blocked.hasRole(c))
+            add("Engellenen numara", Blocked.all(c).size)
+            add("Bildirim erişimi", "${AppNotifs.access(c)}, iletilen uygulama ${AppNotifs.chosenCount(c)}")
+            add("Zamanlanmış SMS", Scheduled.all(c).size)
+            // Anahtar ve konu yazılmıyor, yalnızca hangi yolun kurulu olduğu.
+            val f = Forward.config(c)
+            add("İletim", "açık=${f.on} mod=${f.mode} telegram=${f.telegram} ntfy=${f.ntfy} bekleyen=${Forward.pending(c)}")
         }
+        add("Shell", "${Adb.status} (${if (Adb.tls) "kablosuz hata ayıklama" else "TCP ${Adb.LEGACY_PORT}"})")
+        add("Hızlı aktarım", "açık=${Prefs.fast(c)} izin=${FastAp.permitted(c)}")
         add(
             "Ayarlar",
             "port=${Prefs.port(c)} bt=${Prefs.bluetooth(c)} önceBt=${Prefs.btFirst(c)} " +

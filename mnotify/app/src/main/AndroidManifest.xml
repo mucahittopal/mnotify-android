@@ -52,6 +52,22 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
+    <!-- "Telefonu bul": alarm sesiyle birlikte titreşim. -->
+    <uses-permission android:name="android.permission.VIBRATE"/>
+
+    <!-- Hızlı aktarım: geçici yerel WiFi açmak ve ona katılmak. Android 12'ye
+         kadar sistem bunu konum izni olmadan yapmıyor (konum okunmuyor);
+         13+ yerine yakındaki cihazlar izni. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"
+        android:maxSdkVersion="32"/>
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"/>
+
+    <!-- Zamanlanmış SMS dakikasında gitsin; izin yoksa birkaç dakika kayabilir. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+
     <application
         android:name=".App"
         android:allowBackup="false"
@@ -168,6 +184,35 @@
 
         <!-- PackageInstaller oturumunun sonucu; yalnizca sistem dolduruyor. -->
         <receiver android:name=".InstallReceiver" android:exported="false"/>
+
+        <!-- Telefonu bul bildirimindeki Durdur, zamanlanmis SMS alarmi,
+             kablosuz hata ayiklama eslesme kodu. Disaridan tetiklenmemeli. -->
+        <receiver android:name=".RingStopReceiver" android:exported="false"/>
+        <receiver android:name=".ScheduleReceiver" android:exported="false"/>
+        <receiver android:name=".AdbPairReceiver" android:exported="false"/>
+
+        <!-- Numara engelleme. Yalnizca "arama tarama" rolu verilince sistem
+             baglaniyor; izin yalnizca sistemin baglanabilmesi icin. -->
+        <service
+            android:name=".BlockService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService"/>
+            </intent-filter>
+        </service>
+
+        <!-- Baska uygulamalarin bildirimleri (kullanicinin sectikleri) ikinci
+             telefona. Bildirim erisimi verilmedikce calismaz. -->
+        <service
+            android:name=".NotifListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

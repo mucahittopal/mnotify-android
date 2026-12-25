@@ -15,6 +15,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -71,7 +72,7 @@ object ApkShare {
 
     /**
      * Kurulu APK'nın SHA-256'sı. Paket her kurulumda başka bir dizine
-     * yerleştiği için önbellek yol + kurulum zamanıyla anahtarlanıyor; 27 MB'ı
+     * yerleştiği için önbellek yol + kurulum zamanıyla anahtarlanıyor; ~40 MB'ı
      * her süreç başlangıcında yeniden okumamak için diske de yazılıyor.
      */
     @Synchronized
@@ -105,6 +106,57 @@ object ApkShare {
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    // ------------------------------------------------------ hızlı WiFi yolu
+
+    /** Sunucu: bu cihazlar hızlı WiFi'dan bağlanınca güncelleme önerilecek (cihaz adı -> son geçerlilik). */
+    private val auto = ConcurrentHashMap<String, Long>()
+
+    fun expect(device: String) {
+        auto[device] = System.currentTimeMillis() + 5 * 60_000L
+    }
+
+    fun takeAuto(device: String): Boolean = (auto.remove(device) ?: 0L) > System.currentTimeMillis()
+
+    /**
+     * "Bu sürümü gönder" düğmesi. Hızlı aktarım açıksa ve karşı taraf
+     * Bluetooth'tan bağlıysa önce geçici yerel WiFi kurulur (FastLink.kt),
+     * teklif oradan gider; olmazsa mevcut bağlantıdan. Ağ işi, ana thread'de değil.
+     */
+    fun send(c: Context, role: String) {
+        val mine = sha(c)
+        if (role == "client") {
+            if (Prefs.fast(c) && ClientService.transport == "bt" && Remote.has("fast")) {
+                ClientService.fastThen = "apk"
+                setStatus(c, "Hızlı WiFi isteniyor")
+                if (ClientService.send(msg("fast_req"))) return
+                ClientService.fastThen = ""
+            }
+            offer(c, ClientService.transport) { ClientService.sendNow(it) }
+            return
+        }
+        Bus.authed().filter { it.app != mine }.forEach { p ->
+            if (Prefs.fast(c) && p.kind == "bt" && "fast" in p.caps) {
+                expect(p.device)
+                setStatus(c, "Hızlı WiFi açılıyor")
+                FastAp.request(c) { r ->
+                    if (r.optString("t") == "fast_ap") Bus.to(p, r.put("then", "apk"))
+                    else {
+                        auto.remove(p.device)
+                        setStatus(c, "Hızlı WiFi olmadı (${r.optString("why")}), Bluetooth'tan gönderiliyor")
+                        thread { offer(c, p.kind) { p.write(it.toString()) } }
+                    }
+                }
+            } else offer(c, p.kind) { p.write(it.toString()) }
+        }
+    }
+
+    /** İkinci telefon yerel ağa giremedi; sunucu teklifi eski yoldan yapsın. */
+    fun fastFailed(c: Context, device: String, write: (JSONObject) -> Boolean) {
+        if (!takeAuto(device)) return
+        setStatus(c, "Hızlı WiFi olmadı, Bluetooth'tan gönderiliyor")
+        thread { offer(c, "bt", write) }
     }
 
     // --------------------------------------------------------------- gönderen
@@ -218,7 +270,7 @@ object ApkShare {
         Notif.apk(c, "Güncelleme", why)
     }
 
-    private fun setStatus(c: Context, s: String) {
+    fun setStatus(c: Context, s: String) {
         status = s
         Stores.changed()
     }

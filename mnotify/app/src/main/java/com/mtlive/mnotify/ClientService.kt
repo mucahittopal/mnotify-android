@@ -89,6 +89,13 @@ class ClientService : Service() {
         @Volatile
         var peerApp = ""
 
+        /**
+         * Hızlı WiFi oturumu açılınca yapılacak iş ("apk": güncellemeyi
+         * öner). Boşsa hızlı ağı sunucu istemiştir, teklifi o yapar.
+         */
+        @Volatile
+        var fastThen = ""
+
         /** "SIM 2 · Turkcell"; tek SIM'de ya da yuva bilinmiyorsa boş. */
         fun simLabel(slot: Int): String {
             if (slot < 0 || sims.size < 2) return ""
@@ -201,6 +208,10 @@ class ClientService : Service() {
     // WiFi oturumu sürerken Bluetooth tutarsa yeni bağlantı buradan alınır.
     private val upgrade = AtomicReference<Link?>()
 
+    /** Açık oturumun bağlantısı; hızlı WiFi'a geçerken kapatılıyor. */
+    @Volatile
+    private var current: Link? = null
+
 
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
@@ -263,6 +274,7 @@ class ClientService : Service() {
                     why = e.javaClass.simpleName
                 } finally {
                     link.close()
+                    current = null
                 }
                 if (connected) Diag.log(
                     "istemci",
@@ -463,6 +475,7 @@ class ClientService : Service() {
     private fun session(link: Link): String {
         syncWifiLock(link.kind == "wifi")
         out = link.writer
+        current = link
         connected = true
         authError = null
         transport = link.kind
@@ -471,6 +484,18 @@ class ClientService : Service() {
         onEvent?.invoke(msg("_state", "ok" to true))
         Diag.log("istemci", "bağlandı (${link.kind}) ${link.label}, karşı sürüm ${peerApp.take(8).ifBlank { "eski" }}")
         ApkShare.peerConnected(this, peerApp)
+
+        if (link.label == FastJoin.LABEL) {
+            // Hızlı ağı biz istediysek teklifi de biz yapıyoruz.
+            if (fastThen == "apk") {
+                fastThen = ""
+                thread { ApkShare.offer(this, link.kind) { sendNow(it) } }
+            }
+        } else if (Prefs.fastUsed(this) && !FastJoin.active) {
+            // Hızlı ağ işi bitti (ya da süreç kurulumla yeniden başladı); sunucu ağı kapatsın.
+            Prefs.setFastUsed(this, false)
+            send(msg("fast_done"))
+        }
 
         // Önce bağlı olmadığımız sürede birikenler, sonra SMS geçmişi, sonra rehber.
         send(msg("resume", "since" to Prefs.seq(this)))
@@ -569,7 +594,9 @@ class ClientService : Service() {
                 "name" to Build.MODEL,
                 "mac" to Auth.mac(key, hello.optString("nonce")),
                 // Sürüm kimliği: sunucu ekranında ve güncelleme aktarımında.
-                "app" to ApkShare.sha(this)
+                "app" to ApkShare.sha(this),
+                // Bu istemcinin anladığı isteğe bağlı mesajlar; eski sunucu yok sayar.
+                "caps" to JSONArray(listOf("fast"))
             ).toString()
         )
         w.flush()
@@ -628,8 +655,58 @@ class ClientService : Service() {
 
             "status" -> {
                 serverStatus = o
+                Remote.onStatus(o)
                 refreshNotif()
                 if (o.optInt("call", -1) == 0) settleCall(o.optLong("ts"))
+            }
+
+            // SIM'li telefon yeniden başladı, şarjdan çıktı, pili azaldı.
+            "phone_event" -> if (notifiable) PhoneEvents.text(o.optString("kind"), o.optInt("batt", -1))?.let { (t, x) ->
+                Remote.addEvent(Remote.Event(t, x, o.optLong("ts")))
+                if (Prefs.phoneAlerts(this)) Notif.phone(this, t, x, ts = o.optLong("ts"))
+            }
+
+            "ussd_result" -> {
+                val code = o.optString("code")
+                val text = o.optString("text")
+                Remote.addUssd(Remote.UssdReply(code, o.optBoolean("ok"), text, System.currentTimeMillis()))
+                // Cevap ekranda zaten görünüyorsa bildirim gereksiz.
+                if (!MainActivity.visible) Notif.phone(this, "USSD $code", text, Notif.ID_USSD)
+            }
+
+            "ring_state" -> Remote.setRinging(o.optBoolean("on"))
+            "blocked" -> Remote.onBlocked(o)
+            "scheduled" -> Remote.onScheduled(o)
+            "apps" -> Remote.onApps(o)
+            "fwd" -> Remote.onFwd(o)
+            "fwd_result" -> {
+                o.optString("chat").takeIf { it.isNotBlank() }?.let { Remote.fwdChat = it }
+                Remote.fwdResult((if (o.optBoolean("ok")) "✓ " else "✗ ") + o.optString("detail"))
+            }
+
+            "shell_result" -> Remote.shellResult(o.optString("text"))
+
+            // SIM'li telefondaki başka bir uygulamanın bildirimi.
+            "app_notif" -> {
+                val app = o.optString("app")
+                Remote.addNote(Remote.AppNote(app, o.optString("title"), o.optString("text"), o.optLong("ts")))
+                if (notifiable) Notif.app(this, o.optString("p"), app, o.optString("title"), o.optString("text"))
+            }
+
+            "sms_deleted" -> {
+                val addr = o.optString("addr")
+                if (o.optBoolean("ok")) {
+                    val k = Chats.key(addr)
+                    Chats.remove(k)
+                    Notif.clearChat(this, k)
+                } else Notif.alert(this, "Konuşma silinemedi", o.optString("why").ifBlank { "SIM'li telefon silemedi" })
+            }
+
+            // Hızlı aktarım ağı hazır: ona katıl, oturumu oraya taşı.
+            "fast_ap" -> joinFast(o)
+            "fast_err" -> {
+                Diag.log("hızlı", "SIM'li telefon açamadı: ${o.optString("why")}")
+                fastFallback("Hızlı WiFi olmadı (${o.optString("why")})")
             }
 
             "sms_in" -> {
@@ -690,8 +767,18 @@ class ClientService : Service() {
             "apk_offer" -> ApkShare.onOffer(this, o, kind) { sendNow(it) }
             "apk_want" -> ApkShare.onWant(this, o) { sendNow(it) }
             "apk_chunk" -> ApkShare.onChunk(this, o)
-            "apk_end" -> ApkShare.onEnd(this, o)
-            "apk_state" -> ApkShare.onState(this, o)
+            "apk_end" -> {
+                ApkShare.onEnd(this, o)
+                // Kurulum başarılıysa süreç zaten ölüyor; olmazsa hızlı ağ boşuna açık kalmasın.
+                if (FastJoin.active) FastJoin.releaseSoon(this, "aktarım bitti", 90_000)
+            }
+
+            "apk_state" -> {
+                ApkShare.onState(this, o)
+                if (FastJoin.active && o.optString("stage") in setOf("done", "failed", "confirm")) {
+                    FastJoin.releaseSoon(this, "aktarım bitti")
+                }
+            }
 
             // Sunucu bu telefonun raporunu istiyor; logcat okumak saniyeler sürebilir.
             "diag_req" -> thread { sendNow(msg("diag", "text" to Diag.report(this))) }
@@ -767,8 +854,40 @@ class ClientService : Service() {
         if (finished != null) onEvent?.invoke(msg("call", "state" to "IDLE"))
     }
 
+    /**
+     * SIM'li telefonun açtığı yerel ağa katıl. Bağlantı tutunca açık oturum
+     * kapatılıyor, ana döngü yeni bağlantıyla devam ediyor ([upgrade]).
+     */
+    private fun joinFast(o: JSONObject) {
+        val serverWants = o.optString("then") == "apk"
+        ApkShare.setStatus(this, "Hızlı WiFi'a bağlanılıyor (onay sorulursa kabul et)")
+        FastJoin.join(
+            this, o.optString("ssid"), o.optString("pass"), Prefs.port(this),
+            onLink = { link ->
+                upgrade.set(link)
+                current?.close()
+            },
+            onFail = { why ->
+                Diag.log("hızlı", "katılınamadı: $why")
+                // Sunucu ağı kapatsın; teklif onundaysa eski yoldan göndersin.
+                send(msg("fast_done", "failed" to true))
+                if (serverWants) ApkShare.setStatus(this, "Hızlı WiFi olmadı ($why), Bluetooth'tan alınıyor")
+                else fastFallback("Hızlı WiFi olmadı ($why)")
+            }
+        )
+    }
+
+    /** Hızlı ağ olmadı; güncellemeyi biz gönderecektiysek mevcut bağlantıdan. */
+    private fun fastFallback(why: String) {
+        if (fastThen != "apk") return
+        fastThen = ""
+        ApkShare.setStatus(this, "$why, Bluetooth'tan gönderiliyor")
+        thread { ApkShare.offer(this, transport) { sendNow(it) } }
+    }
+
     override fun onDestroy() {
         running = false
+        FastJoin.release(this, "servis durdu")
         runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
         wake?.release()
         super.onDestroy()

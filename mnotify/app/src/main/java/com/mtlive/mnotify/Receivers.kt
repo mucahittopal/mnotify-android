@@ -27,13 +27,18 @@ private fun relaySms(c: Context, i: Intent, store: Boolean) {
     val from = first.originatingAddress ?: return
     val body = m.joinToString("") { it.messageBody ?: "" }
     val sub = i.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, i.getIntExtra("subscription", -1))
+    // Varsayılan SMS uygulamasıyken engelli numaranın mesajı da kaydedilmeli,
+    // yoksa telefonda hiçbir yerde kalmaz; yalnızca aktarılmıyor.
     if (store) Sms.storeIn(c, from, body, first.timestampMillis, sub)
+    if (Blocked.isBlocked(c, from)) {
+        Diag.log("sms", "engelli numaradan geldi, aktarılmadı")
+        return
+    }
     val slot = if (Sims.multi(c)) Sims.slotOfIntent(c, i) else -1
     Diag.log("sms", "geldi, ${m.size} parça" + if (slot >= 0) ", SIM ${slot + 1}" else "")
-    Bus.push(
-        c,
-        msg("sms_in", "from" to from, "name" to Contacts.name(c, from), "body" to body).sim(slot)
-    )
+    val name = Contacts.name(c, from)
+    Bus.push(c, msg("sms_in", "from" to from, "name" to name, "body" to body).sim(slot))
+    Forward.onSms(c, from, name, body)
 }
 
 class SmsReceiver : BroadcastReceiver() {

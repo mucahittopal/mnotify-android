@@ -208,6 +208,12 @@ object Chats {
         Stores.changed()
     }
 
+    /** SIM'li telefonda silinen konuşma buradan da kalkar. */
+    @Synchronized
+    fun remove(k: String) {
+        if (map.remove(k) != null) Stores.changed()
+    }
+
     @Synchronized
     fun clear() {
         map.clear()

@@ -25,6 +25,12 @@ import java.net.ServerSocket
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
+/**
+ * Bu sürümün sunucu olarak tanıdığı komut grupları; istemci düğmeleri buna
+ * göre açıyor. Yetkinin o an verilip verilmediği ayrı ("flags").
+ */
+private val CAPS = listOf("ussd", "ring", "block", "del", "sched", "apps", "fwd", "fast", "shell", "events")
+
 class ServerService : Service() {
 
     private var server: ServerSocket? = null
@@ -71,6 +77,11 @@ class ServerService : Service() {
         watchSims()
         watchCallLog()
         if (Prefs.keepTether(this)) Tether.start(this)
+        PhoneWatch.start(this)
+        Forward.start(this)
+        // Kapalıyken zamanı geçen mesajlar şimdi gider; alarm yeniden kurulur
+        // (yeniden başlatma alarmları siliyor).
+        thread { Scheduled.fire(this) }
 
         thread { accept() }
         thread { acceptBt() }
@@ -170,6 +181,7 @@ class ServerService : Service() {
                     val dur = c.getInt(5)
                     val slot = if (multi) Sims.slotOfAccountId(this, c.getString(6)) else -1
                     Diag.log("çağrı", "kayıt: tür $type, ${dur}s" + if (slot >= 0) ", SIM ${slot + 1}" else "")
+                    if (type == CallLog.Calls.MISSED_TYPE) Forward.onMissed(this, number, name)
                     Bus.push(
                         this,
                         msg(
@@ -272,13 +284,23 @@ class ServerService : Service() {
             if (!handshake(link, peer)) return
             authed = true
             Bus.add(peer)
+            Bus.noteAuthed()
             Diag.log("sunucu", "istemci bağlandı: ${peer.name} [${peer.app.take(8).ifBlank { "eski sürüm" }}]")
             refreshNotif()
             syncWifiLock()
             // İstemci pil/sinyali ve hatları beklemeden görsün.
             peer.write(deviceStatus().toString())
             peer.write(simsMsg().toString())
+            // SIM'li telefondaki listeler ve ayarlar; eski istemci tanımadığı için yok sayar.
+            for (o in listOf(
+                Blocked.json(this), Scheduled.json(this), AppNotifs.json(this), Forward.json(this),
+                msg("ring_state", "on" to Ring.on)
+            )) peer.write(o.toString())
             ApkShare.peerConnected(this, peer.app)
+            // Güncelleme hızlı WiFi'ı beklemişti; o yoldan geldiyse şimdi gönder.
+            if (link.kind == "wifi" && ApkShare.takeAuto(peer.device)) {
+                thread { ApkShare.offer(this, link.kind) { peer.write(it.toString()) } }
+            }
             while (running) {
                 val l = link.reader.readLine() ?: break
                 if (l.isBlank()) continue
@@ -333,8 +355,10 @@ class ServerService : Service() {
         }
 
         peer.authed = true
-        peer.name = o.optString("name").ifBlank { "istemci" } + " (${link.kind})"
+        peer.device = o.optString("name").ifBlank { "istemci" }
+        peer.name = peer.device + " (${link.kind})"
         peer.app = o.optString("app")
+        peer.caps = o.optJSONArray("caps")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() }.orEmpty()
         // "app": karşı taraf hangi sürümle konuştuğunu görsün, güncelleme
         // gönderdiyse kurulduğunu buradan anlasın. Eski istemciler yok sayar.
         peer.write(
@@ -350,11 +374,82 @@ class ServerService : Service() {
     private fun cmd(peer: Bus.Peer, kind: String, o: JSONObject) {
         try {
             when (o.optString("t")) {
-                "send_sms" -> sendSms(o.getString("to"), o.getString("body"), o.optInt("sim", -1))
+                "send_sms" -> Sms.send(this, o.getString("to"), o.getString("body"), o.optInt("sim", -1))
 
-                // İstemcide okundu denildi. Varsayılan SMS uygulaması değilsek
-                // veritabanına yazamayız; Sms.markRead o durumda bir şey yapmaz.
+                // İstemcide okundu denildi. Yazma izni yoksa (varsayılan SMS
+                // uygulaması değil, WRITE_SMS de verilmemiş) Android yutar.
                 "mark_read" -> Sms.markRead(this, o.optString("addr"))
+
+                // Konuşmayı bu telefonun SMS veritabanından siler; izin yoksa 0 satır.
+                "sms_delete" -> {
+                    val addr = o.optString("addr")
+                    val n = if (addr.isBlank()) 0 else Sms.deleteChat(this, addr)
+                    Diag.log("sms", "konuşma silme: $n satır")
+                    Bus.to(
+                        peer, msg(
+                            "sms_deleted", "addr" to addr, "n" to n, "ok" to (n > 0),
+                            "why" to if (n > 0) "" else if (!Sms.canWrite(this)) "SIM'li telefonda SMS yazma izni yok" else "silinecek mesaj bulunamadı"
+                        )
+                    )
+                }
+
+                "ussd" -> Ussd.send(this, o.optString("code"), o.optInt("sim", -1)) { Bus.to(peer, it) }
+
+                // Telefonu bul.
+                "ring" -> if (o.optBoolean("on")) Ring.start(this) else Ring.stop(this)
+
+                "block" -> {
+                    Blocked.set(this, o.optString("number"), o.optBoolean("on"))
+                    Bus.volatilePush(Blocked.json(this))
+                }
+
+                "sms_schedule" -> {
+                    val item = Scheduled.Item.of(o)
+                    val why = if (item == null) "eksik bilgi" else Scheduled.add(this, item)
+                    if (why != null) Bus.to(peer, msg("error", "detail" to "Zamanlanamadı: $why"))
+                    Bus.volatilePush(Scheduled.json(this))
+                }
+
+                "sms_unschedule" -> {
+                    Scheduled.remove(this, o.optString("id"))
+                    Bus.volatilePush(Scheduled.json(this))
+                }
+
+                "app_fwd" -> {
+                    AppNotifs.set(this, o.optString("p"), o.optBoolean("on"))
+                    Bus.volatilePush(AppNotifs.json(this))
+                }
+
+                "fwd_set" -> {
+                    Forward.save(this, o)
+                    Bus.volatilePush(Forward.json(this))
+                }
+
+                "fwd_test" -> thread {
+                    val err = Forward.test(this)
+                    Bus.to(peer, msg("fwd_result", "ok" to (err == null), "detail" to (err ?: "Gönderildi")))
+                }
+
+                "fwd_find_chat" -> thread {
+                    Forward.findChat(this, o.optString("token")).fold(
+                        { (id, name) ->
+                            Bus.to(peer, msg("fwd_result", "ok" to true, "chat" to id, "detail" to "Sohbet bulundu: $name"))
+                        },
+                        { e -> Bus.to(peer, msg("fwd_result", "ok" to false, "detail" to (e.message ?: "bulunamadı"))) }
+                    )
+                }
+
+                // Hızlı aktarım: geçici yerel WiFi. Bkz. FastLink.kt.
+                "fast_req" -> FastAp.request(this) { Bus.to(peer, it) }
+                "fast_done" -> {
+                    FastAp.stop(if (o.optBoolean("failed")) "istemci katılamadı" else "istemci bitirdi")
+                    if (o.optBoolean("failed")) ApkShare.fastFailed(this, peer.device) { peer.write(it.toString()) }
+                }
+
+                // Bu telefonun shell kurulumunu istemci tetikliyor; komutlar sabit (Adb.setup).
+                "shell_setup" -> thread {
+                    Bus.to(peer, msg("shell_result", "text" to Adb.remoteSetup(this)))
+                }
 
                 "call_answer" -> answer()
                 "call_hangup" -> hangup()
@@ -455,13 +550,30 @@ class ServerService : Service() {
         } catch (e: Exception) {
             -1
         }
+        val batt = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charging = bm.isCharging
+        PhoneWatch.onStatus(this, batt, charging)
         return msg(
             "status",
-            "batt" to bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
-            "charging" to bm.isCharging,
+            "batt" to batt,
+            "charging" to charging,
             "signal" to signal,
-            "call" to call
+            "call" to call,
+            // Yeni istemci bunlara bakıp düğmeleri gösteriyor; eski istemci yok sayar.
+            "caps" to JSONArray(CAPS),
+            "flags" to JSONArray(flags()),
+            "boot" to PhoneWatch.bootAt()
         )
+    }
+
+    /** Yetkinin o anki durumu: izin verilmemişse istemci nasıl verileceğini söyler. */
+    private fun flags(): List<String> = buildList {
+        if (Sms.canWrite(this@ServerService)) add("smsw")
+        if (Blocked.hasRole(this@ServerService)) add("screen")
+        if (AppNotifs.access(this@ServerService)) add("nacc")
+        if (Adb.connected) add("adb")
+        if (FastAp.permitted(this@ServerService) && FastAp.locationOk(this@ServerService)) add("fastok")
+        if (Ring.on) add("ring")
     }
 
     private fun telecom() = getSystemService(TelecomManager::class.java)
@@ -509,19 +621,6 @@ class ServerService : Service() {
         )
     }
 
-    private fun sendSms(to: String, body: String, sim: Int) {
-        val info = if (sim >= 0) Sims.list(this).takeIf { it.size >= 2 }
-            ?.firstOrNull { it.slot == sim } else null
-        val sm = if (info != null) Sims.smsManager(this, info.slot) else Sms.manager(this)
-        val parts = sm.divideMessage(body)
-        if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, null, null)
-        else sm.sendTextMessage(to, null, body, null, null)
-        Diag.log("sms", "gönderildi, ${parts.size} parça" + if (info != null) ", SIM ${info.slot + 1}" else "")
-        // Varsayılan SMS uygulamasının gönderdiğini sistem kaydetmiyor.
-        if (Sms.isDefault(this)) Sms.storeOut(this, to, body, info?.subId ?: -1)
-        Bus.push(this, msg("sms_out", "to" to to, "body" to body).sim(info?.slot ?: -1))
-    }
-
     /** Rehber istemciye tek mesajda gidiyor. Bkz. [Contacts.all]. */
     private fun contacts(): JSONArray {
         val arr = JSONArray()
@@ -555,9 +654,13 @@ class ServerService : Service() {
     private fun slotMap(): Map<Int, Int> =
         Sims.list(this).takeIf { it.size >= 2 }?.associate { it.subId to it.slot }.orEmpty()
 
+    /** Engellenen numaraların anahtarları; geçmişte de görünmesinler. */
+    private fun blockedKeys(): Set<String> = Blocked.all(this).keys
+
     private fun backlog(since: Long): JSONArray {
         val arr = JSONArray()
         val slotOf = slotMap()
+        val blocked = blockedKeys()
         try {
             contentResolver.query(
                 Telephony.Sms.CONTENT_URI, smsCols,
@@ -565,7 +668,10 @@ class ServerService : Service() {
                 arrayOf(since.toString()),
                 "${Telephony.Sms.DATE} DESC LIMIT 200"
             )?.use {
-                while (it.moveToNext()) arr.put(smsJson(it, slotOf))
+                while (it.moveToNext()) {
+                    if (Chats.key(it.getString(0) ?: "") in blocked) continue
+                    arr.put(smsJson(it, slotOf))
+                }
             }
         } catch (e: Exception) {
             Diag.err("sms", "geçmiş okunamadı", e, withMessage = false)
@@ -623,7 +729,9 @@ class ServerService : Service() {
      */
     private fun threads(limit: Int): JSONArray {
         val arr = JSONArray()
-        val seen = HashSet<String>()
+        // Engellenenler hiç listeye girmesin: başta "görülmüş" sayılıyorlar.
+        val seen = HashSet<String>(blockedKeys())
+        val skipped = seen.size
         val slotOf = slotMap()
         try {
             contentResolver.query(
@@ -631,7 +739,7 @@ class ServerService : Service() {
                 "${Telephony.Sms.DATE} DESC"
             )?.use {
                 var scanned = 0
-                while (seen.size < limit && scanned++ < 5000 && it.moveToNext()) {
+                while (seen.size - skipped < limit && scanned++ < 5000 && it.moveToNext()) {
                     if (seen.add(Chats.key(it.getString(0) ?: ""))) arr.put(smsJson(it, slotOf))
                 }
             }
@@ -662,6 +770,10 @@ class ServerService : Service() {
         }
         Sims.unwatch()
         Tether.stop()
+        PhoneWatch.stop(this)
+        Forward.stop()
+        FastAp.stop("servis durdu")
+        Ring.stop(this)
         ad.stop()
         runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
         wake?.release()

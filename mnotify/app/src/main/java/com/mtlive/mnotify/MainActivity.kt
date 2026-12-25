@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
@@ -280,7 +281,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Bar(
+internal fun Bar(
     title: String,
     onBack: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {}
@@ -321,7 +322,7 @@ private fun StatusStrip(ok: Boolean, detail: String) {
  * doluyken beliren temizle düğmesi.
  */
 @Composable
-private fun Field(
+internal fun Field(
     value: String,
     onValue: (String) -> Unit,
     label: String,
@@ -363,7 +364,7 @@ private val listBottom = PaddingValues(bottom = 88.dp)
 
 /** İsmin baş harfiyle daire. Rehber fotoğrafı istemciye gelmiyor. */
 @Composable
-private fun Avatar(name: String, size: Dp = 44.dp) {
+internal fun Avatar(name: String, size: Dp = 44.dp) {
     val letter = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
     // Renk isimden türüyor: aynı kişi her yerde aynı renkte, liste tek renk
     // dairelerden oluşan bir sütun olmuyor.
@@ -675,10 +676,12 @@ fun ClientScreen(onRoleReset: () -> Unit) {
         topBar = {
             if (current == null) Bar("MNotify") {
                 IconButton({ settings = true }) { Icon(Icons.Default.Settings, "Ayarlar") }
-            } else Bar(chat?.title ?: "Yeni mesaj", onBack = { open = null })
+            } else Bar(chat?.title ?: "Yeni mesaj", onBack = { open = null }) {
+                if (chat != null) ChatMenu(chat) { open = null }
+            }
         },
         floatingActionButton = {
-            if (current == null) FloatingActionButton({ open = "" }) {
+            if (current == null && tab != 2) FloatingActionButton({ open = "" }) {
                 Icon(Icons.Default.Add, "Yeni mesaj")
             }
         },
@@ -695,6 +698,13 @@ fun ClientScreen(onRoleReset: () -> Unit) {
                     onClick = { tab = 1 },
                     icon = { Counted(missed) { Icon(Icons.Default.Call, null) } },
                     label = { Text("Çağrılar") }
+                )
+                // SIM'li telefondaki araçlar: bul, USSD, engelleme, zamanlama, iletim.
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = { Icon(Icons.Default.Build, null) },
+                    label = { Text("Araçlar") }
                 )
             }
         }
@@ -726,10 +736,14 @@ fun ClientScreen(onRoleReset: () -> Unit) {
                 // Sekmeye bakıldığında cevapsızlar görülmüş sayılır; yoksa rozet
                 // sonsuza dek birikiyordu.
                 LaunchedEffect(tab, tick) { if (tab == 1) Calls.markSeen() }
-                if (tab == 0) ChatList(remember(tick) { Chats.all() }) { open = it }
-                else CallList(remember(tick) { Calls.all() }) { open = it }
+                when (tab) {
+                    // Engellenen numaranın eski konuşması listede kalmasın; engel kalkınca geri gelir.
+                    0 -> ChatList(remember(tick) { Chats.all().filterNot { Remote.isBlocked(it.addr) } }) { open = it }
+                    1 -> CallList(remember(tick) { Calls.all() }) { open = it }
+                    else -> ToolsTab(tick)
+                }
             } else {
-                ChatThread(current, chat, lines)
+                ChatThread(current, chat, lines, tick)
             }
         }
     }
@@ -788,7 +802,7 @@ private fun hasInternet(ctx: Context): Boolean {
  * ayrı görev açmak Samsung'da Ayarlar'ın en son kaldığı sayfayı öne
  * getiriyordu.
  */
-private fun openSettings(ctx: Context, vararg intents: Intent) {
+internal fun openSettings(ctx: Context, vararg intents: Intent) {
     for (i in intents) {
         try {
             if (ctx !is Activity) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -996,10 +1010,12 @@ private fun ColumnScope.CallList(calls: List<Calls.Entry>, onOpen: (String) -> U
 
 /** key boş ise yeni konuşma: numara elle girilir ya da rehberden seçilir. */
 @Composable
-private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, lines: List<Chats.Line>) {
+private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, lines: List<Chats.Line>, tick: Int) {
     var to by remember(key) { mutableStateOf(chat?.addr ?: "") }
     var body by remember(key) { mutableStateOf("") }
     var failed by remember(key) { mutableStateOf(false) }
+    // Zamanlama sonucu: null = sorun yok, aksi halde neden olmadığı.
+    var schedNote by remember(key) { mutableStateOf<String?>(null) }
 
     // Çift SIM: varsayılan hat konuşmanın son kullandığı, yoksa ilki.
     val sims = ClientService.sims
@@ -1060,9 +1076,12 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, lines: List<C
         items(lines.size) { i ->
             val at = lines.size - 1 - i
             val line = lines[at]
-            // Günün ilk mesajının üstünde tarih.
-            if (at == 0 || dayOf(lines[at - 1].ts) != dayOf(line.ts)) DayChip(line.ts)
-            Bubble(line, multi)
+            // Günün ilk mesajının üstünde tarih. Column şart: ters listede bir
+            // öğenin parçaları da ters diziliyor, tarih mesajın altına düşüyordu.
+            Column {
+                if (at == 0 || dayOf(lines[at - 1].ts) != dayOf(line.ts)) DayChip(line.ts)
+                Bubble(line, multi)
+            }
         }
         if (chat != null) item(key = "older") { OlderHeader(more) }
     }
@@ -1072,6 +1091,10 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, lines: List<C
         color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall
     )
+    schedNote?.let {
+        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
+    ScheduledStrip(to, tick)
 
     if (multi) Row(
         Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -1097,9 +1120,14 @@ private fun ColumnScope.ChatThread(key: String, chat: Chats.Chat?, lines: List<C
             maxLines = 4,
             shape = RoundedCornerShape(24.dp)
         )
-        if (to.isNotBlank()) IconButton({
+        if (to.isNotBlank() && body.isBlank()) IconButton({
             ClientService.send(msg("call_dial", "number" to to).sim(sim))
         }) { Icon(Icons.Default.Call, "Ara") }
+        // Yazılmış mesajı sonra göndermek; ara düğmesinin yerini alıyor.
+        if (body.isNotBlank()) ScheduleButton(to, body, sim) { why ->
+            schedNote = why
+            if (why == null) body = ""
+        }
         FloatingActionButton(
             {
                 if (to.isNotBlank() && body.isNotBlank()) {
@@ -1185,7 +1213,7 @@ private fun Bubble(line: Chats.Line, multi: Boolean) {
 // ------------------------------------------------------------- ayarlar
 
 @Composable
-private fun Section(title: String) {
+internal fun Section(title: String) {
     Text(
         title.uppercase(),
         style = MaterialTheme.typography.labelMedium,
@@ -1195,7 +1223,7 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun Toggle(
+internal fun Toggle(
     title: String,
     desc: String,
     on: Boolean,
@@ -1359,6 +1387,18 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                item {
+                    // Kaydet beklemeden; servis her olayda tercihe bakıyor.
+                    var alerts by remember { mutableStateOf(Prefs.phoneAlerts(ctx)) }
+                    Toggle(
+                        "SIM'li telefon uyarıları",
+                        "Yeniden başladığında, şarjdan çıkarıldığında ve pili %15'e düştüğünde bildirim.",
+                        alerts
+                    ) {
+                        alerts = it
+                        Prefs.setPhoneAlerts(ctx, it)
+                    }
+                }
             }
 
             item {
@@ -1406,7 +1446,8 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                     else
                         "Varsayılan yapılırsa gelen ve giden mesajları MNotify kaydeder ve " +
                                 "ikinci telefonda Okundu denince bu telefonda da okundu olur. " +
-                                "Yalnızca SIM'li telefonda anlamlı.",
+                                "Yalnızca SIM'li telefonda anlamlı. Okundu ve silme için artık " +
+                                "şart değil: Shell kurulumu SMS yazma iznini ayrıca veriyor.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1472,6 +1513,8 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
                 }
             }
 
+            if (role == "server") item { ServerPermsSection(ctx) }
+            item { ShellSection(ctx, role) }
             item { VersionSection(ctx, role) }
             item { ReportSection(ctx) }
 
@@ -1528,7 +1571,7 @@ private fun VersionSection(ctx: Context, role: String) {
     var canInstall by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        // İlk seferde 27 MB okunup özetleniyor.
+        // İlk seferde ~40 MB okunup özetleniyor.
         mine = withContext(Dispatchers.IO) { ApkShare.sha(ctx) }
         while (true) {
             status = ApkShare.status
@@ -1565,15 +1608,10 @@ private fun VersionSection(ctx: Context, role: String) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+    FastToggle(ctx)
     OutlinedButton(
-        {
-            thread {
-                if (role == "client") ApkShare.offer(ctx, ClientService.transport) { ClientService.sendNow(it) }
-                else Bus.authed().filter { it.app != mine }.forEach { p ->
-                    ApkShare.offer(ctx, p.kind) { p.write(it.toString()) }
-                }
-            }
-        },
+        // Hızlı aktarım açıksa ve Bluetooth'taysak önce yerel WiFi; bkz. ApkShare.send.
+        { thread { ApkShare.send(ctx, role) } },
         Modifier.fillMaxWidth(),
         enabled = mine.isNotBlank() && peers.any { it.second != mine }
     ) { Text("Bu sürümü diğer telefona gönder") }
@@ -1673,13 +1711,13 @@ private val dayMonth = SimpleDateFormat("d MMM", Locale.getDefault())
 private val dayMonthYear = SimpleDateFormat("d MMM yy", Locale.getDefault())
 
 /** Sohbet balonunda saat yeterli. */
-private fun clock(ts: Long): String = if (ts <= 0) "" else hhmm.format(Date(ts))
+internal fun clock(ts: Long): String = if (ts <= 0) "" else hhmm.format(Date(ts))
 
 /**
  * Konuşma listesinde yalnızca saat göstermek dünkü mesajı bugünkü gibi
  * gösteriyordu. Gün geçtikçe tarihe düşülüyor.
  */
-private fun stamp(ts: Long): String {
+internal fun stamp(ts: Long): String {
     if (ts <= 0) return ""
 
     // Calendar.getInstance() her çağrıda zaman dilimi ve yerel ayar klonluyor;

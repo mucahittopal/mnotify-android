@@ -1,5 +1,6 @@
 package com.mtlive.mnotify
 
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
@@ -141,6 +143,27 @@ object Prefs {
 
     fun callLogId(c: Context): Long = p(c).getLong("calllog", -1L)
     fun setCallLogId(c: Context, v: Long) = p(c).edit().putLong("calllog", v).apply()
+
+    /** İstemci: SIM'li telefonun yeniden başlama, şarjdan çıkma ve pil uyarıları. */
+    fun phoneAlerts(c: Context): Boolean = p(c).getBoolean("phonealerts", true)
+    fun setPhoneAlerts(c: Context, v: Boolean) = p(c).edit().putBoolean("phonealerts", v).apply()
+
+    /**
+     * İki taraf: Bluetooth'tayken güncelleme geçici bir WiFi'dan gitsin mi.
+     * Varsayılan kapalı; SIM'li telefonda konum, diğerinde yakındaki cihazlar
+     * izni istiyor ve ikinci telefon her seferinde ağa bağlanma onayı soruyor.
+     * Bkz. FastLink.kt.
+     */
+    fun fast(c: Context): Boolean = p(c).getBoolean("fast", false)
+    fun setFast(c: Context, v: Boolean) = p(c).edit().putBoolean("fast", v).apply()
+
+    /** İstemci: hızlı aktarım ağı kullanıldı, sunucuya "bitti" denmedi. */
+    fun fastUsed(c: Context): Boolean = p(c).getBoolean("fastused", false)
+    fun setFastUsed(c: Context, v: Boolean) = p(c).edit().putBoolean("fastused", v).apply()
+
+    /** Sunucu: telefonun son bilinen açılış anı; değişirse yeniden başlamış. */
+    fun bootAt(c: Context): Long = p(c).getLong("bootat", 0L)
+    fun setBootAt(c: Context, v: Long) = p(c).edit().putLong("bootat", v).apply()
 }
 
 /**
@@ -270,13 +293,21 @@ object Bus {
         @Volatile
         var authed = false
 
-        /** El sıkışmada istemcinin bildirdiği cihaz adı. Sunucu ekranında görünür. */
+        /** El sıkışmada istemcinin bildirdiği cihaz adı ve taşıyıcı. Sunucu ekranında görünür. */
         @Volatile
         var name = ""
+
+        /** Yalnızca cihaz adı; aynı telefon başka taşıyıcıyla bağlanınca tanınsın diye. */
+        @Volatile
+        var device = ""
 
         /** İstemcinin kurulu APK'sının SHA-256'sı; eski sürümler bildirmiyor. */
         @Volatile
         var app = ""
+
+        /** İstemcinin el sıkışmada bildirdiği yetenekler ("fast"); eski sürümde boş. */
+        @Volatile
+        var caps: Set<String> = emptySet()
 
         /**
          * PrintWriter IOException fırlatmaz, hatayı kendi içinde bayrakla tutar.
@@ -317,6 +348,25 @@ object Bus {
     /** Belirli bir taşıyıcı üzerinden bağlı istemci sayısı ("wifi" / "bt"). */
     fun countOf(kind: String): Int = synchronized(peers) {
         peers.count { it.authed && it.kind == kind }
+    }
+
+    /**
+     * En son bir istemcinin el sıkışmayı geçtiği an. İletim (Forward) "ikinci
+     * telefon uzakta" kararını buna göre veriyor: olaydan sonra biri bağlandıysa
+     * olayı kuyruktan zaten almıştır.
+     */
+    @Volatile
+    var lastAuthedAt = 0L
+        private set
+
+    fun noteAuthed() {
+        lastAuthedAt = System.currentTimeMillis()
+    }
+
+    /** Tek istemciye cevap, yayınla aynı sırada ve ana thread dışında. */
+    fun to(p: Peer, o: JSONObject) {
+        val s = o.toString()
+        sender.execute { runCatching { p.write(s) } }
     }
 
     /**
@@ -388,6 +438,64 @@ object Sms {
         Telephony.Sms.getDefaultSmsPackage(c) == c.packageName
 
     /**
+     * SMS veritabanına yazabilir miyiz: varsayılan SMS uygulamasıyız ya da
+     * WRITE_SMS app-op'u verilmiş. O izni yalnızca shell verebiliyor:
+     * `adb shell appops set com.mtlive.mnotify WRITE_SMS allow` (bir kez;
+     * yeniden başlatma ve güncellemede kalıyor) ya da Ayarlar'daki shell
+     * kurulumu. Telefonun kendi SMS uygulaması varsayılan kalır.
+     *
+     * İzin yokken Android yazmayı hata vermeden yutuyor (0 satır), yani
+     * denemeden bilmenin yolu bu.
+     */
+    fun canWrite(c: Context): Boolean = isDefault(c) || writeOp(c)
+
+    fun writeOp(c: Context): Boolean = runCatching {
+        c.getSystemService(AppOpsManager::class.java).unsafeCheckOpNoThrow(
+            "android:write_sms", Process.myUid(), c.packageName
+        ) == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    /**
+     * SMS gönderir; [sim] istemcinin seçtiği yuva, -1 telefonun varsayılanı.
+     * Gönderilen istemcilere "sms_out" olarak döner. Yuva döner. Servis
+     * dışından da çağrılıyor (zamanlanmış mesaj), o yüzden burada.
+     */
+    fun send(c: Context, to: String, body: String, sim: Int, why: String = "gönderildi"): Int {
+        val info = if (sim >= 0) Sims.list(c).takeIf { it.size >= 2 }
+            ?.firstOrNull { it.slot == sim } else null
+        val sm = if (info != null) Sims.smsManager(c, info.slot) else manager(c)
+        val parts = sm.divideMessage(body)
+        if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, null, null)
+        else sm.sendTextMessage(to, null, body, null, null)
+        Diag.log("sms", "$why, ${parts.size} parça" + if (info != null) ", SIM ${info.slot + 1}" else "")
+        // Varsayılan SMS uygulamasının gönderdiğini sistem kaydetmiyor.
+        if (isDefault(c)) storeOut(c, to, body, info?.subId ?: -1)
+        val slot = info?.slot ?: -1
+        Bus.push(c, msg("sms_out", "to" to to, "body" to body).sim(slot))
+        return slot
+    }
+
+    /** "addr = ?" ya da son 9 haneyle "addr LIKE ?"; numara biçimi değişebiliyor. */
+    private fun addrWhere(addr: String): Pair<String, String> {
+        val k = Chats.key(addr)
+        val numeric = k.length == 9 && k.all(Char::isDigit)
+        return (if (numeric) "LIKE ?" else "= ?") to (if (numeric) "%$k" else addr)
+    }
+
+    /**
+     * Bir numarayla bütün yazışmayı (gelen, giden) siler. Silinen satır sayısı;
+     * yazma izni yoksa Android 0 döndürür. Bkz. [canWrite].
+     */
+    fun deleteChat(c: Context, addr: String): Int {
+        val (op, arg) = addrWhere(addr)
+        return runCatching {
+            c.contentResolver.delete(
+                Telephony.Sms.CONTENT_URI, "${Telephony.Sms.ADDRESS} $op", arrayOf(arg)
+            )
+        }.getOrDefault(0)
+    }
+
+    /**
      * Gelen mesajı gelen kutusuna, okunmamış olarak yazar. [sub] mesajın
      * geldiği aboneliktir; çift SIM'de telefonun kendi SMS uygulaması hattı
      * buradan gösteriyor.
@@ -423,26 +531,27 @@ object Sms {
     }
 
     /**
-     * Bir numaranın okunmamış mesajlarını okundu yapar. Yalnızca varsayılan
-     * SMS uygulaması yazabildiği için öyle değilken sessizce hiçbir şey
-     * yapmaz. Numara biçimi değişebildiğinden son 9 hane üzerinden eşlenir.
+     * Bir numaranın okunmamış mesajlarını okundu yapar. Varsayılan SMS
+     * uygulaması ya da WRITE_SMS izni gerekiyor ([canWrite]); ikisi de yoksa
+     * Android yazmayı sessizce yutuyor. Okundu yapılan satır sayısı döner.
      */
-    fun markRead(c: Context, addr: String) {
-        if (!isDefault(c)) return
-        val k = Chats.key(addr)
-        val numeric = k.length == 9 && k.all(Char::isDigit)
-        runCatching {
+    fun markRead(c: Context, addr: String): Int {
+        val (op, arg) = addrWhere(addr)
+        val n = runCatching {
             c.contentResolver.update(
                 Telephony.Sms.Inbox.CONTENT_URI,
                 ContentValues().apply {
                     put(Telephony.Sms.READ, 1)
                     put(Telephony.Sms.SEEN, 1)
                 },
-                "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.ADDRESS} " +
-                        if (numeric) "LIKE ?" else "= ?",
-                arrayOf(if (numeric) "%$k" else addr)
+                "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.ADDRESS} $op",
+                arrayOf(arg)
             )
+        }.getOrDefault(0)
+        if (n == 0 && !canWrite(c)) {
+            Diag.throttled("smsw", "sms", "okundu işlenemedi: SMS yazma izni yok", 60 * 60_000L)
         }
+        return n
     }
 }
 
@@ -523,8 +632,48 @@ object Notif {
     const val ID_APK = 53
     const val ID_INSTALL = 54
 
+    /** İstemci: SIM'li telefonun durumu (yeniden başladı, şarjdan çıktı, pil) ve USSD cevabı. */
+    const val PHONE_CH = "mn_phone"
+    const val ID_PHONE = 55
+    const val ID_USSD = 57
+
+    /** İstemci: SIM'li telefondaki seçilmiş uygulamaların bildirimleri. */
+    const val APP_CH = "mn_app"
+
+    /** Sunucu: "Telefonu bul" çalarken durdurma düğmesi; sesi çalar kendisi veriyor. */
+    const val RING_CH = "mn_ring"
+    const val ID_RING = 56
+
+    /** İki taraf: shell yetkisi eşleşmesi (kodu buradan yazmak için). */
+    const val ID_ADB = 58
+
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
+        val notifSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val notifAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        nm.createNotificationChannel(
+            NotificationChannel(PHONE_CH, "SIM'li telefon", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Yeniden başladı, şarjdan çıkarıldı, pil azaldı; USSD cevabı"
+                setSound(notifSound, notifAttrs)
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(APP_CH, "Uygulama bildirimleri", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "SIM'li telefondaki seçilmiş uygulamaların bildirimleri"
+                enableVibration(true)
+                setSound(notifSound, notifAttrs)
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(RING_CH, "Telefonu bul", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Diğer telefon bu telefonu çaldırırken"
+                setSound(null, null)
+            }
+        )
         nm.createNotificationChannel(
             NotificationChannel(BG, "Servis", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Bağlantıyı ayakta tutan kalıcı bildirim"
@@ -853,4 +1002,81 @@ object Notif {
         nm.cancel(ID_CALL)
         nm.cancel(ID_CALL_ON)
     }
+
+    /** SIM'li telefonla ilgili tek satırlık uyarı ya da USSD cevabı. */
+    fun phone(c: Context, title: String, text: String, id: Int = ID_PHONE, ts: Long = 0L) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            id,
+            NotificationCompat.Builder(c, PHONE_CH)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setSmallIcon(R.drawable.ic_stat_bridge)
+                .setContentIntent(pi(c))
+                .setAutoCancel(true)
+                .apply { if (ts > 0) setWhen(ts).setShowWhen(true) }
+                .build()
+        )
+
+    /**
+     * SIM'li telefondaki bir uygulamanın bildirimi. Uygulama başına tek
+     * bildirim; içinde doğrulama kodu varsa "Kopyala" düğmesi (banka
+     * uygulamalarının kodu çoğu zaman SMS değil bildirimle geliyor).
+     */
+    fun app(c: Context, pkg: String, app: String, title: String, text: String) {
+        val id = 3000 + (pkg.hashCode() % 1000 + 1000) % 1000
+        val code = Otp.find(listOf(title, text).joinToString(" "))
+        val b = NotificationCompat.Builder(c, APP_CH)
+            .setContentTitle(listOf(app, title).filter { it.isNotBlank() }.joinToString(" · "))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSmallIcon(R.drawable.ic_stat_bridge)
+            .setSubText("SIM'li telefon")
+            .setContentIntent(pi(c))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        if (code != null) b.addAction(
+            NotificationCompat.Action.Builder(
+                R.drawable.ic_stat_sms, "Kopyala: $code",
+                PendingIntent.getBroadcast(
+                    c, id,
+                    Intent(c, CopyReceiver::class.java)
+                        .setAction(CopyReceiver.ACTION)
+                        .putExtra(CopyReceiver.CODE, code),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            ).setShowsUserInterface(false).build()
+        )
+        c.getSystemService(NotificationManager::class.java).notify(id, b.build())
+    }
+
+    /** Sunucu: "Telefonu bul" çalıyor; bildirimden ya da istemciden durur. */
+    fun ringing(c: Context) =
+        c.getSystemService(NotificationManager::class.java).notify(
+            ID_RING,
+            NotificationCompat.Builder(c, RING_CH)
+                .setContentTitle("Telefon çalıyor")
+                .setContentText("Diğer telefondan \"Telefonu bul\" denildi")
+                .setSmallIcon(R.drawable.ic_stat_call)
+                .setOngoing(true)
+                .setContentIntent(
+                    PendingIntent.getBroadcast(
+                        c, ID_RING, Intent(c, RingStopReceiver::class.java),
+                        PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
+                .addAction(
+                    NotificationCompat.Action.Builder(
+                        R.drawable.ic_stat_call, "Durdur",
+                        PendingIntent.getBroadcast(
+                            c, ID_RING, Intent(c, RingStopReceiver::class.java),
+                            PendingIntent.FLAG_IMMUTABLE
+                        )
+                    ).build()
+                )
+                .build()
+        )
+
+    fun cancel(c: Context, id: Int) =
+        c.getSystemService(NotificationManager::class.java).cancel(id)
 }

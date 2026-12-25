@@ -4,7 +4,8 @@
 SIM kartın takılı olduğu telefona gelen mesajlar ve çağrılar, aynı ağdaki ikinci telefona
 anlık olarak iletilir. İkinci telefondan SMS yazılıp gönderilebilir.
 
-Tek APK, iki rol. Root gerekmez, üçüncü parti servis kullanmaz, veri cihazlardan dışarı çıkmaz.
+Tek APK, iki rol. Root gerekmez, üçüncü parti servis kullanmaz, veri cihazlardan dışarı çıkmaz
+(isteğe bağlı Telegram/ntfy iletimi açılmadıkça).
 
 ---
 
@@ -79,6 +80,16 @@ TCP soketi kuruyor, arada başka kimse yok.
 | Uygulamayı köprüden diğer telefona gönderip kurma | ✅ |
 | USB'siz sorun raporu (iki telefonun günlüğü, numaralar maskeli) | ✅ |
 | Bluetooth LE taşıyıcısı | 🧪 deneysel, varsayılan kapalı |
+| USSD (bakiye, paket sorgusu) ikinci telefondan | ✅ tek adımlı kodlar |
+| SIM'li telefon uyarıları: yeniden başladı, şarjdan çıkarıldı, pil azaldı | ✅ |
+| Telefonu bul (bir dakika alarm sesiyle çalar, sessizdeyken de) | ✅ |
+| Numara engelleme: çağrı çalmadan reddedilir, SMS'i iletilmez | ✅ arama tarama rolü gerekir |
+| Konuşmayı SIM'li telefondan silme, Okundu'yu oraya da işleme | ✅ SMS yazma yetkisi gerekir |
+| Zamanlanmış SMS (SIM'li telefon gönderir, ikinci telefon kapalı olabilir) | ✅ |
+| SIM'li telefondaki seçili uygulamaların bildirimlerini aktarma | ✅ bildirim erişimi gerekir |
+| Menzil dışındayken Telegram ya da ntfy'ye iletme | ✅ isteğe bağlı, varsayılan kapalı |
+| Güncellemeyi geçici yerel WiFi'dan hızlı gönderme | ✅ (emülatörde yarısı denendi) |
+| Shizuku'suz shell kurulumu (kendi adb bağlantısıyla izinleri verme) | ✅ [ayrıntı](#shell-kurulumu) |
 
 Tipik kullanım: eski telefon cebinde, hotspot açık. Yeni telefon o hotspot'a bağlı.
 Mesaj gelince yeni telefonda bildirim düşüyor, oradan cevap yazıyorsun. Çağrı gelince
@@ -108,7 +119,7 @@ vendor veya kernel seviyesinde iş. Cihaza özel ve her güncellemede kırılır
 > değişmiyor. Bu yol bootloader'ı açılabilen, Android 11+ bir SIM'li telefon
 > istiyor. LG G7 ikisini de karşılamıyor (LG kilit açmayı 2021'de kapattı,
 > stok yazılım Android 10). Rootsuz yol için bkz. [docs/cagri-sesi.md](docs/cagri-sesi.md)
-> (Android 13+ ve Shizuku).
+> (Android 13+ ve shell yetkisi; Shizuku artık gerekmiyor, bkz. [Shell kurulumu](#shell-kurulumu)).
 
 **Bluetooth HFP taklidi.** `listenUsingRfcommWithServiceRecord()` ile Handsfree
 UUID'siyle SDP kaydı açıp araç kiti gibi görünmek mümkün. AT komutlarını
@@ -261,6 +272,9 @@ tanımlanıyor ve cihazın kendi ayarları kullanılıyor:
 | `mn_sms` | HIGH | cihazın **bildirim sesi** | gelen SMS |
 | `mn_call` | HIGH | cihazın **zil sesi** | çalan çağrı |
 | `mn_call_on` | LOW | yok | süren çağrı |
+| `mn_phone` | DEFAULT | cihazın bildirim sesi | SIM'li telefon uyarıları, USSD cevabı, shell eşleşme kodu |
+| `mn_app` | HIGH | cihazın bildirim sesi | SIM'li telefondan aktarılan uygulama bildirimleri (kilit ekranında gizli) |
+| `mn_ring` | LOW | yok | SIM'li telefonda "Telefon çalıyor", Durdur düğmesiyle (sesi çalar kendisi veriyor) |
 
 Çalan çağrı ve süren çağrı **ayrı bildirim kimlikleri** kullanıyor. Önce
 aynı kimlik sessiz kanala güncelleniyordu; Samsung'da bu, çalmakta olan zili
@@ -302,8 +316,12 @@ kuyruk bildirim açmaz ama kapatabilir.
 
 **Okundu.** Mesaj bildiriminde Cevapla'nın yanında Okundu düğmesi var:
 konuşmayı okunmuş sayar, bildirimi kaldırır ve sunucuya `mark_read` yollar.
-Sunucu varsayılan SMS uygulamasıysa o numaranın okunmamış mesajlarını kendi
-SMS veritabanında da okundu yapar; değilse komut yok sayılır.
+Sunucunun SMS yazma yetkisi varsa o numaranın okunmamış mesajlarını kendi
+SMS veritabanında da okundu yapar; yoksa komut yok sayılır. Yetki iki yoldan
+gelir: varsayılan SMS uygulaması olmak ya da shell kurulumunun verdiği
+`WRITE_SMS` app-op'u (`appops set com.mtlive.mnotify WRITE_SMS allow`).
+İkincisinde varsayılan uygulama değişmez; konuşma ekranının menüsündeki
+**Konuşmayı sil** de aynı yetkiyle SIM'li telefondaki mesajları siler.
 
 **Varsayılan SMS uygulaması (isteğe bağlı).** Ayarlardan MNotify varsayılan
 SMS uygulaması seçilebilir (`RoleManager.ROLE_SMS`). Bunun için gereken
@@ -323,7 +341,15 @@ telefonda kayıtlı olanlar kişi seçicide işaretlidir.
 Material 3. Android 12+ cihazlarda sistem duvar kağıdından türetilen dinamik
 renkler, altında uygulama ikonunun turkuazına dayanan açık/koyu tema.
 
-- İki sekme: **Mesajlar** ve **Çağrılar**; cevapsız çağrı sayısı sekmede
+- Üç sekme: **Mesajlar**, **Çağrılar** ve **Araçlar**; cevapsız çağrı sayısı sekmede
+- Araçlar sekmesi SIM'li telefonun sunduğu araçları gösterir (sunucu `status`
+  içinde `caps` ile ne bildiriyorsa; eski sunucuda yalnızca durum kartı kalır): durum ve
+  son uyarılar, Telefonu bul, USSD, engellenen numaralar, zamanlanmış mesajlar,
+  uygulama bildirimleri, Telegram/ntfy iletimi, SIM'li telefonda shell kurulumu.
+  Bir araç yetki istiyorsa (`flags`'te yoksa) kartı bunu ve nasıl verileceğini söyler
+- Konuşma ekranı: yazı alanı boşken arama, doluyken **zamanla** düğmesi
+  (tarih ve saat seçilir); bekleyen zamanlanmış mesajlar yazı alanının üstünde.
+  Üç nokta menüsünde **Engelle** ve **Konuşmayı sil**
 - Numara alanı tuş takımı açıyor, isim **T9 ile** aranıyor: `24638` → Ahmet.
   Türkçe harf dağılımı (ç 2'de, ğ ve ı/i 4'te, ö 6'da, ş 7'de, ü 8'de), her
   kelime ayrı eşleşiyor, yani soyadın tuşlarından da bulunabiliyor
@@ -352,6 +378,9 @@ S→C  {"t":"hello", "v":2, "nonce":"<base64 18 bayt>"}
 C→S  {"t":"auth",  "v":2, "name":"SM-S921B", "mac":"<base64 HMAC-SHA256(anahtar, nonce)>", "app":"<APK SHA-256>"}
 S→C  {"t":"ready", "seq":142, "app":"<APK SHA-256>", "ver":"1.0"}
 ```
+
+Yeni istemci `auth` içine `"caps":["fast"]` ekler: hızlı aktarımı (geçici
+yerel WiFi) bildiğini söyler; sunucu yalnızca bunu görünce o yolu önerir.
 
 `app` iki tarafın kurulu APK'sının SHA-256'sı. `versionCode` her derlemede
 aynı kaldığı için sürüm kimliği bu; ayarlardaki **Sürüm** bölümü iki telefonun
@@ -400,7 +429,9 @@ edilmez, uyarı gösterilir.
 {"t":"threads", "items":[ /* backlog biçiminde, konuşma başına en yeni mesaj */ ]}
 {"t":"history", "addr":"+90...", "items":[ /* backlog biçiminde, yeniden eskiye */ ], "more":true}
 {"t":"error",   "detail":"..."}
-{"t":"status",  "batt":72, "charging":true, "signal":3, "call":0}
+{"t":"status",  "batt":72, "charging":true, "signal":3, "call":0,
+                "caps":["ussd","ring","block","del","sched","apps","fwd","fast","shell","events"],
+                "flags":["smsw","screen","nacc","adb","fastok"], "boot":1798124991307}
 {"t":"contacts","items":[{"n":"Ahmet Yılmaz","p":"+90..."}]}
 {"t":"sims",    "items":[{"slot":0,"label":"Turkcell"},{"slot":1,"label":"İş"}]}
 ```
@@ -513,6 +544,72 @@ gönderir. Rehber istemcide bellekte tutulur, her bağlantıda tazelenir; kalıc
 kayıt SIM'li telefonun kendi rehberidir. Giden mesajlarda sunucu isim
 göndermediği için isim bu kopyadan çözülür.
 
+### Araç mesajları
+
+Araçlar sekmesinin mesajları. Hepsi isteğe bağlı; protokol sürümü (`v`)
+değişmedi, eski taraf tanımadığını yok sayar. Sunucu ne sunduğunu `status`
+içinde `caps` ile, o an hangi yetkiye sahip olduğunu `flags` ile bildirir:
+
+| `flags` | Anlamı |
+|---|---|
+| `smsw` | SMS veritabanına yazabiliyor (varsayılan SMS uygulaması ya da `WRITE_SMS` app-op) |
+| `screen` | arama tarama rolü onda (engelleme çağrıda da çalışır) |
+| `nacc` | bildirim erişimi var (uygulama bildirimleri) |
+| `adb` | kendi adb bağlantısı açık |
+| `fastok` | yerel WiFi açabilir (konum izni ve konum açık) |
+| `ring` | şu an çalıyor |
+
+`boot` telefonun açıldığı an (unix ms); istemci "son açılış"ı buradan gösterir.
+
+**Server → Client**
+
+```json
+{"t":"phone_event",  "seq":150, "kind":"boot", "at":1798124991307, "batt":64}   // "unplug", "low"
+{"t":"app_notif",    "seq":151, "p":"com.banka", "app":"Banka", "title":"...", "text":"..."}
+{"t":"ussd_result",  "code":"*123#", "ok":true, "text":"...", "sim":0}
+{"t":"ring_state",   "on":true}
+{"t":"blocked",      "items":[{"n":"+90...","name":"..."}], "role":true}
+{"t":"scheduled",    "items":[{"id":"<uuid>","to":"+90...","body":"...","at":0,"sim":-1,"name":"..."}]}
+{"t":"apps",         "access":true, "items":[{"p":"com.banka","l":"Banka","on":true}]}
+{"t":"fwd",          "on":true, "mode":"away", "calls":true, "apps":false, "tgChat":"...",
+                     "tgToken":"…1234", "ntfyUrl":"https://ntfy.sh", "ntfyTopic":"...", "ntfyToken":""}
+{"t":"fwd_result",   "ok":true, "detail":"Gönderildi"}                    // sohbet bulununca "chat":"<id>"
+{"t":"sms_deleted",  "addr":"+90...", "n":12, "ok":true, "why":""}
+{"t":"fast_ap",      "ssid":"AndroidShare_4255", "pass":"..."}
+{"t":"fast_err",     "why":"..."}
+{"t":"shell_result", "text":"✓ SMS yazma\n✓ Arama tarama rolü\n..."}
+```
+
+`phone_event` ve `app_notif` kalıcı (`seq` taşır, kuyruğa yazılır): istemci o an
+bağlı değilse bağlanınca alır, bildirimi yalnızca tazeyse açar. Diğerleri
+anlık; listeler (`blocked`, `scheduled`, `apps`, `fwd`) el sıkışmadan hemen
+sonra ve her değişiklikte tamamıyla gider. `fwd` anahtarları yalnızca son
+dört haneyle taşır; istemci anahtarı bir daha göremez.
+
+**Client → Server**
+
+```json
+{"t":"ussd",           "code":"*123#", "sim":0}
+{"t":"ring",           "on":true}
+{"t":"block",          "number":"+90...", "on":true}
+{"t":"sms_delete",     "addr":"+90..."}
+{"t":"sms_schedule",   "id":"<uuid>", "to":"+90...", "body":"...", "at":1798200000000, "sim":0}
+{"t":"sms_unschedule", "id":"<uuid>"}
+{"t":"app_fwd",        "p":"com.banka", "on":true}
+{"t":"fwd_set",        "on":true, "mode":"away", "calls":true, "apps":false, "tgToken":"", "tgChat":"...",
+                       "ntfyUrl":"https://ntfy.sh", "ntfyTopic":"...", "ntfyToken":"", "clear":["tgToken"]}
+{"t":"fwd_test"}
+{"t":"fwd_find_chat",  "token":"<bot anahtarı>"}
+{"t":"fast_req"}
+{"t":"fast_done",      "failed":false}
+{"t":"shell_setup"}
+```
+
+`fwd_set` içinde boş gelen anahtar eskisini korur, `clear` listesindekiler
+silinir. `fwd_find_chat` bota en son yazılan sohbetin kimliğini bulur.
+`shell_setup` SIM'li telefonda yalnızca sabit kurulum komutlarını çalıştırır;
+ağdan shell komutu gönderilemez (bkz. [Shell kurulumu](#shell-kurulumu)).
+
 Protokol kasıtlı olarak düz metin ve şemasız. Yeni bir mesaj tipi eklemek için
 `ServerService.cmd()` veya `ClientService.dispatch()` içindeki `when` bloğuna
 bir dal eklemek yeterli.
@@ -558,14 +655,18 @@ sdk.dir=C\:/Users/KULLANICI/AppData/Local/Android/Sdk
 
 ### Test
 
-Birim testleri `Auth`, `Pairing`, `Chats`, `Directory`, `Calls`, `Otp` ve
-`Scrub`'ı kapsıyor — hepsi saf Kotlin, Android bağımlılığı yok.
+Birim testleri `Auth`, `Pairing`, `Chats`, `Directory`, `Calls`, `Otp`,
+`Scrub` ve araçların saf kurallarını (`ToolRulesTest`) kapsıyor — hepsi saf
+Kotlin, Android bağımlılığı yok (JSON için test bağımlılığı olarak `org.json`).
 
 ```bash
 ./gradlew test
 ```
 
-87 test: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
+103 test. Araçlar için: USSD kodu doğrulama, iletim metinleri ve anahtar
+maskeleme, zamanlanmış SMS'in kuralları (geçmiş zaman, sınır, sıradaki),
+engelleme eşlemesi, eşleşme kodu ayrıştırma, düşük pil uyarısının bir kez
+çıkıp şarjla sıfırlanması. Öncekiler: anahtar normalizasyonu ve HMAC imzalama, QR yükü, numara eşleştirme
 (`+905321234567` ile `05321234567` aynı konuşma), `resume`/`sync` çakışmasında
 tekrar eleme, konuşma sıralaması, rehberden isim çözme ve arama, çağrı
 sınıflandırma ve çağrı kaydı sonucunun eşlenmesi, doğrulama kodu bulma
@@ -637,6 +738,20 @@ karşılaştırır, sonra `PackageInstaller` ile kurar:
 Onay gerektiğinde uygulama ekrandaysa onay ekranı doğrudan, değilse
 "Güncelleme hazır" bildirimiyle gelir.
 
+**Hızlı aktarım.** APK ~40 MB; klasik Bluetooth'ta bu dakikalar demek.
+Bluetooth'la bağlıyken ve ayarlarda **Hızlı aktarım** açıksa istemci önce
+`fast_req` yollar: SIM'li telefon `LocalOnlyHotspot` ile geçici, internetsiz
+bir WiFi ağı açar, adını ve şifresini kimliği doğrulanmış bağlantıdan verir
+(`fast_ap`); ikinci telefon o ağa `WifiNetworkSpecifier` ile yalnızca bu
+uygulama için katılır, oraya yeni bir oturum açar ve APK saniyeler içinde
+gider. Bitince `fast_done` ile ağ kapanır, oturum Bluetooth'a döner. Ağ
+açılamaz ya da katılınamazsa (`fast_err`, `"failed":true`) aktarım eski
+Bluetooth yoluyla sürer. Android ikinci telefonda her seferinde "bu ağa
+bağlansın mı" diye sorar. SIM'li telefonda konum izni ve konumun açık olması
+(Android 8–12), ikinci telefonda yakındaki cihazlar izni (Android 13+) gerekir;
+shell kurulumu bunları da verir. Emülatörde ağın açılıp kapanması ve şifrenin
+gelmesi denendi; iki gerçek telefon arasında henüz denenmedi.
+
 Güncelleme süreci öldürüyor; `MY_PACKAGE_REPLACED` servisi yeniden başlatır.
 Gönderen taraf, karşı telefon yeni kimlikle bağlanınca "Diğer telefon
 güncellendi" yazar. Farklı bilgisayarda (başka debug anahtarıyla) derlenmiş
@@ -655,6 +770,62 @@ Mesaj metni ve kişi adı günlüğe hiç yazılmıyor. Paylaşmadan önce rapor
 ayıklanıyor: 9–15 haneli numaralar son iki hane dışında, e-postalar,
 genel IP adresleri, Bluetooth adreslerinin ilk beş baytı ve eşleşme
 anahtarı maskeleniyor.
+
+### Shell kurulumu
+
+Bazı araçlar normal uygulamanın kendine veremediği yetkiler istiyor. Bunları
+Shizuku kurmadan vermek için uygulama telefonun **kendi adbd'sine** bir adb
+istemcisi gibi bağlanıyor ([libadb-android](https://github.com/MuntashirAkon/libadb-android),
+Tether ve EZcall'daki yol) ve shell kullanıcısı (uid 2000) olarak sabit bir
+komut listesini çalıştırıyor:
+
+| Komut | Rol | Ne açılıyor |
+|---|---|---|
+| `appops set <pkg> WRITE_SMS allow` | Server | Okundu ve konuşma silme, varsayılan SMS uygulaması olmadan |
+| `cmd notification allow_listener <pkg>/<pkg>.NotifListener` | Server | Uygulama bildirimlerini aktarma |
+| `cmd role add-role-holder android.app.role.CALL_SCREENING <pkg>` | Server | Engellenen numaranın çağrısını reddetme |
+| `appops set <pkg> SCHEDULE_EXACT_ALARM allow` | Server, Android 12+ | Zamanlanmış SMS'in dakikasında gitmesi |
+| `pm grant <pkg> NEARBY_WIFI_DEVICES` (13+) ya da konum izinleri | İkisi | Hızlı aktarım |
+| `dumpsys deviceidle whitelist +<pkg>` | İkisi | Pil kısıtlamasından muafiyet |
+
+Her adımın sonucu komut çıktısına değil Android'e sorularak doğrulanıyor
+(`✓`/`✗`). Verilen yetkiler kalıcı; kurulum bir kez yeter. Ağdan shell komutu
+gelmez: istemci SIM'li telefonda yalnızca bu listeyi tetikleyebilir
+(`shell_setup`). Uygulamanın adb anahtarı ve sertifikası kendi veri
+klasöründe (`adb_key.pk8`, `adb_cert.der`).
+
+**Ayarlar → Shell yetkisi (Shizuku'suz)** iki yolu kendisi seçer:
+
+- **Android 11+ (S24):** telefonda Geliştirici seçenekleri → Kablosuz hata
+  ayıklama açılır. **Eşleş**'e basınca uygulama bir bildirim açar ve geliştirici
+  ayarlarını gösterir; "Eşleme koduyla cihaz eşle"nin verdiği altı haneli kod
+  bildirime yazılır (port mDNS ile bulunur). Sonra **Bağlan ve kur**. Eşleşme
+  bir kez yapılır; sonraki bağlantılarda WiFi ve kablosuz hata ayıklamanın
+  açık olması yeter.
+- **Android 10 (LG G7):** kablosuz hata ayıklama yok. Telefon USB'yle
+  bilgisayara takılıyken bir kez `adb tcpip 5555` çalıştırılır; uygulama
+  `127.0.0.1:5555`'e bağlanır, ilk seferde telefonda "USB hata ayıklamaya
+  izin ver" sorusu çıkar. **"Her zaman izin ver" işaretlenmeli**: LG'nin
+  adbd'si onaydan sonra soruyu açan bağlantıyı hiç kabul etmiyor (onay
+  "yetkilendirildi" diye günlüğe düşüyor, bağlantı asılı kalıyor). Uygulama
+  o bağlantıyı beklemiyor, soru açmayan yeni bağlantılarla yokluyor; anahtar
+  kaydolduysa onaydan 2–3 saniye sonra bağlanır. İşaretsiz onayda anahtar
+  kaydolmadığı için bağlanamaz. **Telefon yeniden başlayınca tcpip modu
+  kapanır**; yetkiler kalıcı olduğu için çoğu zaman tekrar gerekmez, gerekirse
+  `adb tcpip 5555` yeniden çalıştırılır. LG G7'de denendi (25 Ara 2026): 6/6.
+
+İstemcinin Araçlar sekmesindeki **SIM'li telefonda izinleri kur** düğmesi,
+SIM'li telefonda bağlantı açıksa (ya da açılabiliyorsa) aynı listeyi oradan
+çalıştırır ve sonucu gösterir.
+
+**Yetki testi** düğmesi uygulamanın kendi kodunu shell kullanıcısıyla
+`app_process` üstünden çalıştırır (`ShellMain probe`) ve çağrı sesi için
+gereken izinlerin shell'de olup olmadığını yazar; bkz.
+[docs/cagri-sesi.md](docs/cagri-sesi.md). Çağrı sesinin kendisi bu sürümde yok.
+
+Kütüphane yüzünden APK büyüdü (27 MB → ~40 MB; BouncyCastle ve Conscrypt).
+Yalnızca `arm64-v8a` ve `x86_64` kitaplıkları paketleniyor, 32-bit ARM
+telefonlarda uygulama kurulmaz.
 
 ## İzinler
 
@@ -679,6 +850,17 @@ anahtarı maskeleniyor.
 | `FOREGROUND_SERVICE*` | İkisi | Arka planda öldürülmemek |
 | `POST_NOTIFICATIONS` | Client | Android 13+ bildirim |
 | `RECEIVE_BOOT_COMPLETED` | İkisi | Yeniden başlatmada otomatik açılış |
+| `VIBRATE` | Server | Telefonu bul: titreşim |
+| `ACCESS_FINE/COARSE_LOCATION` (en çok API 32) | İkisi | Hızlı aktarım: yerel WiFi açmak ve ona katılmak (Android 8–12) |
+| `NEARBY_WIFI_DEVICES` (`neverForLocation`) | İkisi | Hızlı aktarım, Android 13+ |
+| `SCHEDULE_EXACT_ALARM` | Server | Zamanlanmış SMS'in dakikasında gitmesi (yoksa birkaç dakika gecikebilir) |
+| `BIND_SCREENING_SERVICE` (servis) | Server | `BlockService`: engellenen çağrıyı çalmadan reddetmek (arama tarama rolü) |
+| `BIND_NOTIFICATION_LISTENER_SERVICE` (servis) | Server | `NotifListener`: seçili uygulamaların bildirimlerini okumak (bildirim erişimi) |
+
+Son ikisi uygulamanın istediği değil, sistemin servise bağlanırken taşıdığı
+izinler; asıl yetki rol ve bildirim erişimi, ikisi de SIM'li telefonun
+Ayarlar → **SIM'li telefon yetkileri** bölümünden ya da shell kurulumuyla verilir.
+USSD için ayrı izin yok, `CALL_PHONE` yetiyor.
 
 ## İzin akışı
 
@@ -755,6 +937,30 @@ ayakta kalması için izinler kadar önemli. Kullanıcı reddederse uygulama yin
   istemci Android 12+ istiyor (öncesinde LE taraması konum izni ister),
   ilk bağlantıda LE eşleşme onayı sorulabilir. Nitelikler şifreli erişim
   istediği için trafik bağlantı katmanında şifreli.
+- **USSD yalnızca tek adımlı.** `sendUssdRequest` operatörün cevap bekleyen
+  menülerini açmıyor; `*123#` gibi doğrudan cevap veren kodlar çalışır. 40
+  saniyede cevap gelmezse istemciye zaman aşımı döner. Emülatörde operatör
+  cevabı olmadığı için yalnızca bu zaman aşımı yolu denendi.
+- **Telegram/ntfy iletimi veriyi dışarı çıkarır.** Açıksa SMS metni ve arayan
+  numara Telegram'ın ya da ntfy sunucusunun üstünden geçer. ntfy.sh herkese
+  açık: konuyu bilen herkes okuyabilir, "Rastgele" tahmin edilemez bir konu
+  üretir. Varsayılan kapalı; "uzaktayken" kipinde olay ancak 90 saniye boyunca
+  hiçbir istemci bağlı değilse gider. Gönderilemeyen bir gün boyunca yeniden
+  denenir. Gerçek Telegram ve ntfy.sh'e karşı denenmedi; yerel bir sahte
+  sunucuyla denendi.
+- **Shell bağlantısı güçlü bir yetki.** Uygulama shell kullanıcısıyla komut
+  çalıştırabiliyor; bu yüzden komut listesi sabit ve ağdan komut kabul
+  edilmiyor. Android 10'da `adb tcpip 5555` açıkken adbd bütün ağ
+  arayüzlerinde dinler: aynı ağdaki başka bir cihaz bağlanmayı denerse
+  telefonda izin sorusu çıkar, onaylanmamalı. Kurulum bitince tcpip modunu
+  kapatmak için telefonu yeniden başlatmak yeter (`adb usb` de olur).
+- **Zamanlanmış SMS dakikasında gitmeyebilir.** Tam zamanlı alarm izni
+  (Android 12+) yoksa Android alarmı birkaç dakika kaydırabilir. Telefon o
+  an kapalıysa açılınca, zamanı geçenler hemen gönderilir.
+- **Engelleme, SMS silme ve uygulama bildirimleri yetki istiyor.** Arama
+  tarama rolü, SMS yazma ve bildirim erişimi verilmeden bu araçlar yarım
+  çalışır (engellenen numaranın SMS'i yine iletilmez ama çağrısı çalar); kart
+  hangisinin eksik olduğunu söyler. LG G7'de (Android 10) henüz denenmedi.
 - **Hotspot pil tüketimi.** Sunucu telefonun günü çıkarması için geniş batarya
   veya powerbank gerekebilir.
 - **Üretici kısıtları.** Xiaomi, Huawei, Oppo gibi markalarda ADB komutlarına ek
@@ -830,15 +1036,27 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
     │       │   ├── Discovery.kt     mDNS ilanı ve keşfi
     │       │   ├── Theme.kt         Material 3 renk şeması
     │       │   ├── Receivers.kt     SmsReceiver, CallReceiver, BootReceiver, CopyReceiver
-    │       │   ├── ServerService.kt ServerSocket, komut işleme, SMS gönderme
+    │       │   ├── ServerService.kt ServerSocket, komut işleme
     │       │   ├── ClientService.kt reconnect döngüsü, bildirim üretimi
-    │       │   └── MainActivity.kt  Compose arayüz, rol seçimi
+    │       │   ├── MainActivity.kt  Compose arayüz, rol seçimi
+    │       │   ├── PhoneScreen.kt   Araçlar sekmesi, konuşma menüsü, zamanlama, yetki bölümleri
+    │       │   ├── Remote.kt        istemcide SIM'li telefonun araç durumu (caps, flags, listeler)
+    │       │   ├── PhoneWatch.kt    yeniden başladı / şarjdan çıktı / pil azaldı uyarıları
+    │       │   ├── Ussd.kt          USSD isteği
+    │       │   ├── Ring.kt          Telefonu bul
+    │       │   ├── Blocking.kt      engellenen numaralar, BlockService (arama tarama)
+    │       │   ├── Schedule.kt      zamanlanmış SMS, alarm alıcısı
+    │       │   ├── AppNotifs.kt     uygulama bildirimi aktarma, NotifListener
+    │       │   ├── Forward.kt       Telegram/ntfy iletimi ve yeniden deneme kuyruğu
+    │       │   ├── FastLink.kt      hızlı aktarım: yerel WiFi açma (FastAp) ve katılma (FastJoin)
+    │       │   ├── Adb.kt           Shizuku'suz shell: kendi adbd'sine bağlanma, sabit kurulum
+    │       │   └── ShellMain.kt     shell kullanıcısıyla çalışan yetki testi (app_process)
     │       ├── res/
     │       │   ├── drawable/        vektör ikonlar (launcher + bildirim)
     │       │   ├── mipmap-anydpi-v26/
     │       │   ├── values/
     │       │   └── xml/share_paths.xml  rapor paylaşımı (FileProvider)
-    │       └── (src/test/)          Auth, Pairing, Chats, Calls, Otp, Scrub — saf JVM
+    │       └── (src/test/)          Auth, Pairing, Chats, Calls, Otp, Scrub, ToolRules — saf JVM
     ├── gradle/wrapper/              wrapper 8.12 (JAR dahil)
     ├── gradlew  gradlew.bat
     ├── build.gradle.kts
@@ -871,6 +1089,9 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 | Kod kopyalama | `Otp.kt` + `Notif.chat()` + `CopyReceiver` |
 | Güncelleme aktarımı | `ApkShare.kt` |
 | Tanı günlüğü ve rapor | `Diag.kt` + `Scrub.kt` |
+| Yeni bir araç (Araçlar sekmesi) | `ServerService` `CAPS` + `cmd()`, `ClientService.dispatch()` → `Remote`, `PhoneScreen.ToolsTab()` |
+| Shell kurulumunun komutları | `Adb.kt` → `setup()` |
+| Hızlı aktarım | `FastLink.kt` + `ApkShare.send()` |
 
 ## Notlar
 
