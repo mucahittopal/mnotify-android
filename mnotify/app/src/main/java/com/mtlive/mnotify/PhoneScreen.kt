@@ -641,7 +641,10 @@ fun ShellSection(ctx: Context, role: String) {
 @Composable
 fun FastToggle(ctx: Context) {
     var on by remember { mutableStateOf(Prefs.fast(ctx)) }
-    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    var ok by remember { mutableStateOf(FastAp.permitted(ctx)) }
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        ok = FastAp.permitted(ctx)
+    }
     Toggle(
         "Hızlı aktarım (yerel WiFi)",
         "Bluetooth'la bağlıyken güncelleme geçici bir WiFi ağından saniyeler içinde gider. SIM'li telefonda " +
@@ -650,6 +653,14 @@ fun FastToggle(ctx: Context) {
     ) {
         on = it
         Prefs.setFast(ctx, it)
-        if (it && !FastAp.permitted(ctx)) perm.launch(fastPerms())
+        if (it && !ok) perm.launch(fastPerms())
+    }
+    // Anahtar yalnızca gönderen tarafı ilgilendiriyor; ağa katılan telefon izni
+    // anahtar kapalıyken de ister. Anahtar önceden açıksa izin istemenin tek yolu bu.
+    if (!ok) TextButton({ perm.launch(fastPerms()) }) {
+        Text(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "Hızlı aktarım için yakındaki cihazlar izni ver"
+            else "Hızlı aktarım için konum izni ver"
+        )
     }
 }

@@ -64,6 +64,9 @@
         android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"/>
+    <!-- İkinci telefonun o ağa katılması (ConnectivityManager.requestNetwork);
+         yoksa istek SecurityException ile hemen reddediliyor. Kurulumda verilir. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
 
     <!-- Zamanlanmış SMS dakikasında gitsin; izin yoksa birkaç dakika kayabilir. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>

@@ -745,12 +745,15 @@ bir WiFi ağı açar, adını ve şifresini kimliği doğrulanmış bağlantıda
 (`fast_ap`); ikinci telefon o ağa `WifiNetworkSpecifier` ile yalnızca bu
 uygulama için katılır, oraya yeni bir oturum açar ve APK saniyeler içinde
 gider. Bitince `fast_done` ile ağ kapanır, oturum Bluetooth'a döner. Ağ
-açılamaz ya da katılınamazsa (`fast_err`, `"failed":true`) aktarım eski
-Bluetooth yoluyla sürer. Android ikinci telefonda her seferinde "bu ağa
-bağlansın mı" diye sorar. SIM'li telefonda konum izni ve konumun açık olması
-(Android 8–12), ikinci telefonda yakındaki cihazlar izni (Android 13+) gerekir;
-shell kurulumu bunları da verir. Emülatörde ağın açılıp kapanması ve şifrenin
-gelmesi denendi; iki gerçek telefon arasında henüz denenmedi.
+açılamaz ya da katılınamazsa (`fast_err`; `"failed":true` ve sebebi `"why"`)
+aktarım eski Bluetooth yoluyla sürer, sebep gönderenin durum satırına yazılır.
+Android ikinci telefonda "bu ağa bağlansın mı" diye sorabilir. SIM'li telefonda
+konum izni ve konumun açık olması (Android 8–12), ikinci telefonda yakındaki
+cihazlar izni (Android 13+) gerekir; shell kurulumu bunları da verir, Ayarlar →
+Sürüm'de izin yoksa ayrıca bir düğme çıkar. Gönderen süreyi ve hızı günlüğe ve
+durum satırına yazar. LG G7'den S24 Ultra'ya (28 Ara 2026): 41,8 MB hızlı
+WiFi'dan 7,8 sn (5,3 MB/sn), Bluetooth'tan ~345 sn (0,12 MB/sn); ağa geçiş ve
+geri dönüş ~13 sn daha.
 
 Güncelleme süreci öldürüyor; `MY_PACKAGE_REPLACED` servisi yeniden başlatır.
 Gönderen taraf, karşı telefon yeni kimlikle bağlanınca "Diğer telefon
@@ -853,6 +856,7 @@ telefonlarda uygulama kurulmaz.
 | `VIBRATE` | Server | Telefonu bul: titreşim |
 | `ACCESS_FINE/COARSE_LOCATION` (en çok API 32) | İkisi | Hızlı aktarım: yerel WiFi açmak ve ona katılmak (Android 8–12) |
 | `NEARBY_WIFI_DEVICES` (`neverForLocation`) | İkisi | Hızlı aktarım, Android 13+ |
+| `CHANGE_NETWORK_STATE` | Client | Hızlı aktarım: yerel WiFi'a katılma isteği (`requestNetwork`) |
 | `SCHEDULE_EXACT_ALARM` | Server | Zamanlanmış SMS'in dakikasında gitmesi (yoksa birkaç dakika gecikebilir) |
 | `BIND_SCREENING_SERVICE` (servis) | Server | `BlockService`: engellenen çağrıyı çalmadan reddetmek (arama tarama rolü) |
 | `BIND_NOTIFICATION_LISTENER_SERVICE` (servis) | Server | `NotifListener`: seçili uygulamaların bildirimlerini okumak (bildirim erişimi) |

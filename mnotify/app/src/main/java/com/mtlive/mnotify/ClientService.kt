@@ -870,7 +870,7 @@ class ClientService : Service() {
             onFail = { why ->
                 Diag.log("hızlı", "katılınamadı: $why")
                 // Sunucu ağı kapatsın; teklif onundaysa eski yoldan göndersin.
-                send(msg("fast_done", "failed" to true))
+                send(msg("fast_done", "failed" to true, "why" to why))
                 if (serverWants) ApkShare.setStatus(this, "Hızlı WiFi olmadı ($why), Bluetooth'tan alınıyor")
                 else fastFallback("Hızlı WiFi olmadı ($why)")
             }

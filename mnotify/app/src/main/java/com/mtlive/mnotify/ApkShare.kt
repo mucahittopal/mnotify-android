@@ -8,6 +8,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.IntentCompat
 import org.json.JSONObject
 import java.io.File
@@ -15,6 +16,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -153,9 +155,9 @@ object ApkShare {
     }
 
     /** İkinci telefon yerel ağa giremedi; sunucu teklifi eski yoldan yapsın. */
-    fun fastFailed(c: Context, device: String, write: (JSONObject) -> Boolean) {
+    fun fastFailed(c: Context, device: String, why: String, write: (JSONObject) -> Boolean) {
         if (!takeAuto(device)) return
-        setStatus(c, "Hızlı WiFi olmadı, Bluetooth'tan gönderiliyor")
+        setStatus(c, "Hızlı WiFi olmadı" + (if (why.isBlank()) "" else " ($why)") + ", Bluetooth'tan gönderiliyor")
         thread { offer(c, "bt", write) }
     }
 
@@ -203,6 +205,7 @@ object ApkShare {
         val size = f.length()
         var off = 0L
         var shown = -1
+        val t0 = SystemClock.elapsedRealtime()
         Diag.log("apk", "gönderiliyor ${sha.take(8)}, $size bayt")
         try {
             f.inputStream().buffered(CHUNK).use { input ->
@@ -240,8 +243,9 @@ object ApkShare {
             return
         }
         sentSha = sha
-        Diag.log("apk", "gönderildi")
-        setStatus(c, "Gönderildi, diğer telefon doğruluyor")
+        val took = rate(off, t0)
+        Diag.log("apk", "gönderildi: $took")
+        setStatus(c, "Gönderildi ($took), diğer telefon doğruluyor")
         Notif.apk(c, "Güncelleme gönderildi", "Diğer telefon kuruyor")
     }
 
@@ -264,6 +268,16 @@ object ApkShare {
         }
     }
 
+    /**
+     * "41,8 MB, 12,3 sn, 3,40 MB/sn": hızlı WiFi ile Bluetooth'u karşılaştırmak
+     * için. Bluetooth ~0,12 MB/sn; tek ondalıkla 0,1'e yuvarlanıyordu.
+     */
+    private fun rate(bytes: Long, t0: Long): String {
+        val ms = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1)
+        val mb = bytes / 1_000_000.0
+        return String.format(Locale.forLanguageTag("tr"), "%.1f MB, %.1f sn, %.2f MB/sn", mb, ms / 1000.0, mb * 1000 / ms)
+    }
+
     private fun fail(c: Context, why: String) {
         Diag.log("apk", "hata: $why")
         setStatus(c, why)
@@ -282,6 +296,7 @@ object ApkShare {
     private var inGot = 0L
     private var inOut: FileOutputStream? = null
     private var inShown = -1
+    private var inT0 = 0L
 
     /** Alan taraftan gönderene durum yollamak için; teklif geldiğinde ayarlanır. */
     @Volatile
@@ -315,6 +330,7 @@ object ApkShare {
         inSize = size
         inGot = 0
         inShown = -1
+        inT0 = SystemClock.elapsedRealtime()
         reply = write
         Diag.log("apk", "teklif kabul: ${sha.take(8)} ${o.optString("ver")} $size bayt")
         setStatus(c, "Diğer telefondan güncelleme alınıyor")
@@ -367,6 +383,7 @@ object ApkShare {
             abort(c, "eksik geldi")
             return
         }
+        Diag.log("apk", "alındı: ${rate(inGot, inT0)}")
         // Doğrulama ve kurulum saniyeler sürebiliyor; okuma döngüsü beklemesin.
         thread(name = "apk-install") { verifyAndInstall(c, f, sha) }
     }

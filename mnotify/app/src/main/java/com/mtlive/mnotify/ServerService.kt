@@ -442,8 +442,13 @@ class ServerService : Service() {
                 // Hızlı aktarım: geçici yerel WiFi. Bkz. FastLink.kt.
                 "fast_req" -> FastAp.request(this) { Bus.to(peer, it) }
                 "fast_done" -> {
-                    FastAp.stop(if (o.optBoolean("failed")) "istemci katılamadı" else "istemci bitirdi")
-                    if (o.optBoolean("failed")) ApkShare.fastFailed(this, peer.device) { peer.write(it.toString()) }
+                    // Sebep yeni sürümlerde geliyor; eskisinde boş.
+                    val why = o.optString("why").take(120)
+                    FastAp.stop(
+                        if (!o.optBoolean("failed")) "istemci bitirdi"
+                        else "istemci katılamadı" + if (why.isBlank()) "" else " ($why)"
+                    )
+                    if (o.optBoolean("failed")) ApkShare.fastFailed(this, peer.device, why) { peer.write(it.toString()) }
                 }
 
                 // Bu telefonun shell kurulumunu istemci tetikliyor; komutlar sabit (Adb.setup).
