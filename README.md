@@ -118,10 +118,15 @@ architecture, every permission and the reasoning behind each design decision.
 
 - two Android phones with Android 10 or newer, 64-bit (`arm64-v8a`; `x86_64`
   for emulators),
-- to build: JDK 17 or newer and the Android SDK (compileSdk 35). Android Studio
-  is optional; the Gradle wrapper is included.
+- to build it yourself: JDK 17 or newer and the Android SDK (compileSdk 35).
+  Android Studio is optional; the Gradle wrapper is included.
 
-**Build:**
+**Download:** the APK is on the
+[Releases](https://github.com/mucahittopal/mnotify-android/releases/latest)
+page. SMS permissions keep this kind of app out of the Play Store, so you
+install it from the file; Android and Play Protect may warn you about that.
+
+**Or build it yourself:**
 
 ```bash
 git clone https://github.com/mucahittopal/mnotify-android.git
@@ -130,12 +135,14 @@ cd mnotify-android/mnotify
 ./gradlew test            # 103 unit tests, pure JVM
 ```
 
-There are no prebuilt APKs. SMS permissions keep this kind of app out of the
-Play Store, so you build it yourself.
+A build you compile is signed with your own key, so it can't update an APK
+downloaded from Releases, or the other way round. Uninstall first when
+switching.
 
 **Set up:**
 
-1. Install the same APK on both phones: `adb install -r app-debug.apk`.
+1. Install the same APK on both phones: open the downloaded file, or
+   `adb install -r app-debug.apk`.
 2. **SIM phone:** open MNotify, choose **"Eski telefon (SIM var)"**, then grant
    the permissions and the battery exemption. A pairing key and a QR code appear.
 3. **Second phone:** choose **"İkinci telefon (SIM yok)"** and scan the QR code.
@@ -144,6 +151,9 @@ Play Store, so you build it yourself.
 5. Optional: run **Ayarlar → Shell yetkisi → Bağlan ve kur** once on the SIM
    phone. This unlocks blocking, app notifications, deleting on the SIM phone
    and exact scheduling.
+
+On Android 13+, if a setting such as notification access is greyed out for an
+app installed from a file, open **App info → ⋮ → Allow restricted settings**.
 
 The app's interface is in Turkish only.
 

@@ -119,10 +119,15 @@ mimari, bütün izinler ve her tasarım kararının gerekçesi
 
 - Android 10 ya da üstü, 64 bit (`arm64-v8a`; emülatör için `x86_64`) iki
   Android telefon,
-- derlemek için: JDK 17 ya da üstü ve Android SDK (compileSdk 35). Android
-  Studio şart değil, Gradle wrapper repoda.
+- kendin derleyeceksen: JDK 17 ya da üstü ve Android SDK (compileSdk 35).
+  Android Studio şart değil, Gradle wrapper repoda.
 
-**Derleme:**
+**İndirme:** APK
+[Releases](https://github.com/mucahittopal/mnotify-android/releases/latest)
+sayfasında. SMS izinleri bu tür uygulamaları Play Store'un dışında bırakıyor,
+bu yüzden dosyadan kuruluyor; Android ve Play Protect bu konuda uyarabilir.
+
+**Ya da kendin derle:**
 
 ```bash
 git clone https://github.com/mucahittopal/mnotify-android.git
@@ -131,12 +136,13 @@ cd mnotify-android/mnotify
 ./gradlew test            # 103 birim testi, saf JVM
 ```
 
-Hazır APK yok. SMS izinleri bu tür uygulamaları Play Store'un dışında
-bırakıyor; uygulamayı kendin derliyorsun.
+Kendi derlediğin sürüm kendi anahtarınla imzalanır; Releases'ten indirilen
+APK'yı güncelleyemez, o da seninkini güncelleyemez. Geçerken önce kaldır.
 
 **Kurulum:**
 
-1. Aynı APK'yı iki telefona da kur: `adb install -r app-debug.apk`.
+1. Aynı APK'yı iki telefona da kur: indirdiğin dosyayı aç ya da
+   `adb install -r app-debug.apk`.
 2. **SIM'li telefon:** MNotify'ı aç, **"Eski telefon (SIM var)"**'ı seç, izinleri
    ve pil muafiyetini ver. Bir eşleşme anahtarı ve kare kod görünür.
 3. **İkinci telefon:** **"İkinci telefon (SIM yok)"**'u seç ve kare kodu okut.
@@ -145,6 +151,9 @@ bırakıyor; uygulamayı kendin derliyorsun.
 5. İsteğe bağlı: SIM'li telefonda bir kez **Ayarlar → Shell yetkisi → Bağlan ve
    kur**. Engelleme, uygulama bildirimleri, SIM'li telefonda silme ve dakikasında
    zamanlama bununla açılır.
+
+Android 13+'da dosyadan kurulan uygulamada bildirim erişimi gibi bir ayar
+gri görünürse **Uygulama bilgisi → ⋮ → Kısıtlanmış ayarlara izin ver**.
 
 ## Güvenlik ve gizlilik
 
