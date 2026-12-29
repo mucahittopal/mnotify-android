@@ -125,8 +125,8 @@ mimari, bütün izinler ve her tasarım kararının gerekçesi
 **Derleme:**
 
 ```bash
-git clone https://github.com/mucahittopal/two-device-notif-android.git
-cd two-device-notif-android/mnotify
+git clone https://github.com/mucahittopal/mnotify-android.git
+cd mnotify-android/mnotify
 ./gradlew assembleDebug   # → app/build/outputs/apk/debug/app-debug.apk
 ./gradlew test            # 103 birim testi, saf JVM
 ```

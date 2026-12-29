@@ -124,8 +124,8 @@ architecture, every permission and the reasoning behind each design decision.
 **Build:**
 
 ```bash
-git clone https://github.com/mucahittopal/two-device-notif-android.git
-cd two-device-notif-android/mnotify
+git clone https://github.com/mucahittopal/mnotify-android.git
+cd mnotify-android/mnotify
 ./gradlew assembleDebug   # → app/build/outputs/apk/debug/app-debug.apk
 ./gradlew test            # 103 unit tests, pure JVM
 ```

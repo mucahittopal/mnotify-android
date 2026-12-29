@@ -631,8 +631,8 @@ bir dal eklemek yeterli.
 Gradle wrapper (8.12) repoda gömülü, ayrıca kurulum gerekmiyor.
 
 ```bash
-git clone https://github.com/mucahittopal/two-device-notif-android.git
-cd two-device-notif-android/mnotify
+git clone https://github.com/mucahittopal/mnotify-android.git
+cd mnotify-android/mnotify
 ```
 
 Android Studio ile: **Open** → `mnotify` klasörünü seç → Sync → **Build > Build APK(s)**
