@@ -206,3 +206,9 @@ mnotify/            Android projesi (Android Studio'da bu klasörü aç)
 docs/teknik.md      teknik başvuru: protokol, mimari, izinler, sınırlar
 docs/cagri-sesi.md  çağrı sesini köprüleme araştırması
 ```
+
+## Lisans
+
+[Apache Lisansı 2.0](LICENSE). Telif 2026 mucahittopal. Üçüncü parti
+kütüphaneler (AndroidX, CameraX, ZXing, libadb-android, Conscrypt, Bouncy
+Castle) kendi lisanslarıyla gelir.

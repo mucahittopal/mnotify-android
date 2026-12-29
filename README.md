@@ -208,3 +208,9 @@ mnotify/            Android project (open this folder in Android Studio)
 docs/teknik.md      technical reference (Turkish): protocol, architecture, permissions, limits
 docs/cagri-sesi.md  research notes on bridging call audio (Turkish)
 ```
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright 2026 mucahittopal. The third-party
+libraries (AndroidX, CameraX, ZXing, libadb-android, Conscrypt, Bouncy Castle)
+keep their own licenses.

@@ -1023,6 +1023,7 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 .
 ├── README.md                         kısa tanıtım (İngilizce)
 ├── README.tr.md                      kısa tanıtım (Türkçe)
+├── LICENSE  NOTICE                   Apache-2.0
 ├── docs/
 │   ├── teknik.md                     bu belge
 │   └── cagri-sesi.md                 çağrı sesi araştırması
