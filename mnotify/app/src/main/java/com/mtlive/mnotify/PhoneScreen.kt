@@ -122,6 +122,7 @@ fun ColumnScope.ToolsTab(tick: Int) {
         item { StatusCard(connected, caps, flags, events, remember(tick) { Remote.bootAt }) }
         if (caps.isEmpty()) return@LazyColumn
         if ("ring" in caps) item { RingCard(connected, remember(tick) { Remote.ringing }) }
+        if ("audio" in caps) item { CallAudioCard(connected, "audio" in flags) }
         if ("ussd" in caps) item { UssdCard(connected, remember(tick) { Remote.ussd() }) }
         if ("block" in caps) item {
             BlockCard(connected, remember(tick) { Remote.blocked }, remember(tick) { Remote.blockRole })
@@ -635,6 +636,50 @@ fun ShellSection(ctx: Context, role: String) {
         TextButton({ Adb.probe(ctx) }, enabled = !busy) { Text("Yetki testi") }
     }
     if (output.isNotBlank()) Text(output, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+}
+
+/** SIM'li telefonda çağrı sesi köprüsünün anahtarı. Bkz. CallAudio.kt. */
+@Composable
+fun CallAudioSection(ctx: Context) {
+    var on by remember { mutableStateOf(Prefs.callAudio(ctx)) }
+    var quiet by remember { mutableStateOf(Prefs.callQuiet(ctx)) }
+    Section("Çağrı sesi (deneysel)")
+    if (Build.VERSION.SDK_INT < 33) {
+        Hint("Çağrı sesini ikinci telefona taşımak için SIM'li telefonda Android 13 ya da üstü gerekiyor.")
+        return
+    }
+    Toggle(
+        "Görüşme sesini ikinci telefona ver",
+        "Shell yetkisi kurulu ve kablosuz hata ayıklama açık olmalı. Açıkken eşleşmiş telefon görüşmeleri " +
+                "duyabilir ve konuşabilir. Çalışması telefon modeline bağlı; önce \"Yetki testi\"ne bak.",
+        on
+    ) {
+        on = it
+        Prefs.setCallAudio(ctx, it)
+        if (it) AudioHost.warm(ctx) else AudioHost.stop("köprü kapatıldı")
+    }
+    if (on) Toggle(
+        "Bu telefonu sustur",
+        "Ses ikinci telefondayken buradaki kulaklık, mümkünse mikrofon da susar. Karşı taraf seni duymazsa kapat.",
+        quiet
+    ) {
+        quiet = it
+        Prefs.setCallQuiet(ctx, it)
+    }
+}
+
+/** İkinci telefonda: köprünün durumu ve çağrısız deneme. */
+@Composable
+private fun CallAudioCard(connected: Boolean, on: Boolean) = ToolCard("Çağrı sesi (deneysel)") {
+    val ctx = LocalContext.current
+    Hint(
+        if (on) "Açık. Çağrıyı cevaplayınca ya da görüşme sırasında \"Ses burada\"ya basınca bu telefondan konuşursun. " +
+                "Test: konuş, sesin bir saniye sonra geri gelir (çağrı gerekmez, kulaklık önerilir)."
+        else "Kapalı. SIM'li telefonda Ayarlar → \"Çağrı sesi\"nden açılır."
+    )
+    if (on) OutlinedButton(
+        { ctx.startActivity(AudioCallActivity.intent(ctx, test = true)) }, Modifier.fillMaxWidth(), enabled = connected
+    ) { Text("Köprüyü test et") }
 }
 
 /** Sürüm bölümündeki hızlı aktarım anahtarı; istemcide izin de ister. */

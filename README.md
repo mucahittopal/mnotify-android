@@ -56,7 +56,7 @@ between.
 | Answer, reject, hang up, dial | Control calls on the SIM phone from the second phone | Android's `TelecomManager` on the SIM phone. **The conversation itself happens on the SIM phone**: pick it up, or use its speaker or headset |
 | Call history | Incoming, outgoing and missed calls with their result (rejected, unanswered, duration) | Read back from the SIM phone's call log after each call |
 | Number blocking | Calls from blocked numbers are rejected before they ring, and their SMS are not forwarded | A call screening service on the SIM phone; the role is granted by the shell setup |
-| Call audio | Talking through the second phone | ❌ Normal Android apps can't capture or inject call audio. See [Why no call audio](#why-no-call-audio) |
+| Call audio | Hearing the caller and talking through the second phone | 🧪 Needs **Android 13+ on the SIM phone** and shell setup; off by default. A helper with shell rights takes the caller's voice from the call and feeds yours back in, encrypted between the phones. Tried on an Android 14 emulator only, not yet on a real phone. See [Call audio](#call-audio) |
 
 ### Connection
 
@@ -165,7 +165,9 @@ The app's interface is in Turkish only.
   challenge–response with the shared key, so a recorded handshake can't be
   replayed and unauthenticated sockets never receive anything. The TCP traffic
   itself is plain JSON, though: on WiFi, anyone who can sniff that network can
-  read your messages. Use Bluetooth (encrypted by pairing), your own hotspot
+  read your messages. Call audio is the exception: it is always encrypted
+  (AES-GCM with a key derived from the 8-character pairing key, enough against
+  casual sniffing, not against a determined attacker). Use Bluetooth (encrypted by pairing), your own hotspot
   (WPA2) or a home network you trust, and never a public or shared WiFi.
 - **Shell rights are powerful.** That's why the shell setup runs only a fixed
   list of commands. On Android 10, `adb tcpip 5555` makes `adbd` listen on the
@@ -174,19 +176,33 @@ The app's interface is in Turkish only.
 - Use it only with your own phones and your own line. Reading someone else's
   messages is a crime in most countries.
 
-## Why no call audio
+## Call audio
 
-Reading call audio requires the privileged `CAPTURE_AUDIO_OUTPUT` permission,
-which normal apps can't get. On most Qualcomm phones the call audio doesn't
-even pass through Android's audio stack: it flows between the modem and the
-codec in hardware. Injecting audio into the outgoing side of a call has no
-public API at all. Pretending to be a Bluetooth hands-free kit gives you call
-control but no audio, because Android apps can't accept the SCO links that
-carry it.
+A normal Android app can neither read nor inject call audio. On **Android 13+**
+the `shell` user can, through hidden system APIs, so MNotify starts a small
+helper over the phone's own wireless debugging. No root is needed.
 
-Rooted Qualcomm phones and Android 13+ with shell rights open some doors. The
-research is in [docs/cagri-sesi.md](docs/cagri-sesi.md) (Turkish). Until then,
-take the call on the SIM phone.
+1. On the SIM phone: Ayarlar → "Shell yetkisi" (pair and set up), then turn on
+   "Görüşme sesini ikinci telefona ver".
+2. On the second phone: Araçlar → "Köprüyü test et". Speak, and you hear
+   yourself one second later. This checks everything except the call itself.
+3. Answer a call from the second phone, or tap "Ses burada" during one.
+
+Good to know:
+
+- **Experimental.** It ran end to end on an Android 14 emulator. No real
+  Android 13+ phone with a SIM has been tried, and whether it works depends on
+  the phone's audio hardware. "Yetki testi" in the shell section shows what
+  yours reports.
+- The SIM phone needs WiFi on, because wireless debugging needs it.
+- While it is on, the paired phone can listen to your calls.
+- Android 12 and older (including the LG G7 used here) can't do this; take the
+  call on the SIM phone.
+- Nothing is recorded. Forwarding a call may still need the other party's
+  consent where you live.
+
+Background and what other projects found is in
+[docs/cagri-sesi.md](docs/cagri-sesi.md) (Turkish).
 
 ## Limitations
 
@@ -216,7 +232,7 @@ mnotify/            Android project (open this folder in Android Studio)
   app/src/main/     Kotlin sources, one file per feature
   app/src/test/     unit tests (pure JVM)
 docs/teknik.md      technical reference (Turkish): protocol, architecture, permissions, limits
-docs/cagri-sesi.md  research notes on bridging call audio (Turkish)
+docs/cagri-sesi.md  call audio bridge: design, findings, open questions (Turkish)
 ```
 
 ## License

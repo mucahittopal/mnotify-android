@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import io.github.muntashirakon.adb.AdbStream
 import io.github.muntashirakon.adb.AdbAuthenticationFailedException
 import io.github.muntashirakon.adb.android.AdbMdns
 import org.bouncycastle.asn1.ASN1EncodableVector
@@ -239,6 +240,16 @@ class Adb private constructor(private val ctx: Context) : AbsAdbConnectionManage
             }
             return out.toString()
         }
+    }
+
+    /**
+     * Süren iki yönlü akış (çağrı sesi yardımcısı). Aynı bağlantıda ayrı bir
+     * kanal; açık kalması [run] komutlarını engellemiyor.
+     */
+    @Synchronized
+    fun open(cmd: String): AdbStream {
+        check(ensure()) { "adb bağlı değil" }
+        return openStream("shell,raw:$cmd")
     }
 
     @Synchronized

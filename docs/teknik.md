@@ -101,8 +101,14 @@ kimin aradığını yeni telefonda görüyorsun, konuşmak için eski telefonu e
 
 ## Ne yapmaz ve neden
 
-**Çağrı sesini aktarmıyor.** Bu bir eksiklik değil, Android'in mimari sınırı.
-Aynı soruyu tekrar sormamak için nedenini kayda geçiriyorum.
+> **Güncel durum (31 Ara 2026).** SIM'li telefon Android 13+ ise ses artık
+> deneysel olarak aktarılıyor (shell yetkisiyle, varsayılan kapalı); bkz.
+> [cagri-sesi.md](cagri-sesi.md). Aşağıdakiler shell yetkisi olmayan normal
+> bir uygulama ve Android 12 öncesi için hâlâ geçerli.
+
+**Normal uygulama yetkisiyle çağrı sesini aktarmıyor.** Bu bir eksiklik değil,
+Android'in mimari sınırı. Aynı soruyu tekrar sormamak için nedenini kayda
+geçiriyorum.
 
 **Gelen ses (downlink).** `AudioRecord` ile `MediaRecorder.AudioSource.VOICE_CALL`
 kaynağından okumak gerekiyor. Bu kaynak `CAPTURE_AUDIO_OUTPUT` izni istiyor, o da
@@ -607,7 +613,17 @@ dört haneyle taşır; istemci anahtarı bir daha göremez.
 {"t":"fast_req"}
 {"t":"fast_done",      "failed":false}
 {"t":"shell_setup"}
+{"t":"audio_start",    "salt":"<base64>", "test":false}
+{"t":"audio_stop"}
 ```
+
+Çağrı sesi (`caps` içinde `audio`: Android 13+; `flags` içinde `audio`: köprü
+açık). Sunucu `audio_state` ile cevap verir: `s` = `starting` (yanında kendi
+`salt`'ı), `on` (`cap`/`inj`: hangi yön açıldı), `off` (`why`). Sonra iki yönde
+de saniyede 25 kez `{"t":"af","d":"<base64>"}` gider: 4 bayt sayaç + AES-256-GCM
+ile şifreli 40 ms ADPCM (16 kHz mono). Anahtar
+`HMAC-SHA256(eşleşme anahtarı, "mnotify-ses|istemci salt|sunucu salt")`; nonce
+yön baytı ve sayaçtan. Günlüğe yazılmaz, kuyruğa girmez.
 
 `fwd_set` içinde boş gelen anahtar eskisini korur, `clear` listesindekiler
 silinir. `fwd_find_chat` bota en son yazılan sohbetin kimliğini bulur.
@@ -828,7 +844,8 @@ SIM'li telefonda bağlantı açıksa (ya da açılabiliyorsa) aynı listeyi orad
 **Yetki testi** düğmesi uygulamanın kendi kodunu shell kullanıcısıyla
 `app_process` üstünden çalıştırır (`ShellMain probe`) ve çağrı sesi için
 gereken izinlerin shell'de olup olmadığını yazar; bkz.
-[cagri-sesi.md](cagri-sesi.md). Çağrı sesinin kendisi bu sürümde yok.
+[cagri-sesi.md](cagri-sesi.md). Çağrı sesi köprüsü de aynı yolla başlar
+(`ShellMain audio`) ve yalnızca Ayarlar'daki anahtar açıkken çalışır.
 
 Kütüphane yüzünden APK büyüdü (27 MB → ~40 MB; BouncyCastle ve Conscrypt).
 Yalnızca `arm64-v8a` ve `x86_64` kitaplıkları paketleniyor, 32-bit ARM
@@ -860,6 +877,7 @@ telefonlarda uygulama kurulmaz.
 | `VIBRATE` | Server | Telefonu bul: titreşim |
 | `ACCESS_FINE/COARSE_LOCATION` (en çok API 32) | İkisi | Hızlı aktarım: yerel WiFi açmak ve ona katılmak (Android 8–12) |
 | `NEARBY_WIFI_DEVICES` (`neverForLocation`) | İkisi | Hızlı aktarım, Android 13+ |
+| `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `FOREGROUND_SERVICE_MICROPHONE` | Client | Görüşme sesi bu telefondayken mikrofon; ilk kullanımda sorulur |
 | `CHANGE_NETWORK_STATE` | Client | Hızlı aktarım: yerel WiFi'a katılma isteği (`requestNetwork`) |
 | `SCHEDULE_EXACT_ALARM` | Server | Zamanlanmış SMS'in dakikasında gitmesi (yoksa birkaç dakika gecikebilir) |
 | `BIND_SCREENING_SERVICE` (servis) | Server | `BlockService`: engellenen çağrıyı çalmadan reddetmek (arama tarama rolü) |
@@ -1026,7 +1044,7 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
 ├── LICENSE  NOTICE                   Apache-2.0
 ├── docs/
 │   ├── teknik.md                     bu belge
-│   └── cagri-sesi.md                 çağrı sesi araştırması
+│   └── cagri-sesi.md                 çağrı sesi köprüsü ve araştırması
 └── mnotify/                          Android projesi (Studio bunu açar)
     ├── app/
     │   ├── build.gradle.kts
@@ -1063,13 +1081,16 @@ dışında bir şeye bağımlı. Yarım bir iskelet bırakmamak için yazılmad�
     │       │   ├── Forward.kt       Telegram/ntfy iletimi ve yeniden deneme kuyruğu
     │       │   ├── FastLink.kt      hızlı aktarım: yerel WiFi açma (FastAp) ve katılma (FastJoin)
     │       │   ├── Adb.kt           Shizuku'suz shell: kendi adbd'sine bağlanma, sabit kurulum
-    │       │   └── ShellMain.kt     shell kullanıcısıyla çalışan yetki testi (app_process)
+    │       │   ├── ShellMain.kt     shell kullanıcısıyla çalışan giriş noktası: yetki testi, ses (app_process)
+    │       │   ├── ShellAudio.kt    shell tarafı: çağrıdan ses alma, çağrıya ses verme
+    │       │   ├── CallAudio.kt     ses köprüsü: sunucu (AudioHost), istemci servisi ve görüşme ekranı
+    │       │   └── AudioCodec.kt    ADPCM, şifre, gecikme tamponu, yol seçimi (saf Kotlin)
     │       ├── res/
     │       │   ├── drawable/        vektör ikonlar (launcher + bildirim)
     │       │   ├── mipmap-anydpi-v26/
     │       │   ├── values/
     │       │   └── xml/share_paths.xml  rapor paylaşımı (FileProvider)
-    │       └── (src/test/)          Auth, Pairing, Chats, Calls, Otp, Scrub, ToolRules — saf JVM
+    │       └── (src/test/)          Auth, Pairing, Chats, Calls, Otp, Scrub, ToolRules, AudioCodec — saf JVM
     ├── gradle/wrapper/              wrapper 8.12 (JAR dahil)
     ├── gradlew  gradlew.bat
     ├── build.gradle.kts

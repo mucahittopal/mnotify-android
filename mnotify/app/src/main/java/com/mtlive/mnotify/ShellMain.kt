@@ -12,15 +12,21 @@ import android.os.Process
  *
  * Bu süreçte Context yok, uygulama sınıfları yok; yalnızca APK'daki kod ve
  * shell'in izinleri var. Gizli API'lere yansımayla erişiliyor (app_process
- * süreçlerinde gizli API engeli yok). Çağrı sesi köprüsü bir gün bu yoldan
- * çalışacak; şimdilik yalnızca yeteneği ölçüyor. Bkz. docs/cagri-sesi.md.
+ * süreçlerinde gizli API engeli yok). "probe" yetenekleri ölçer, "audio" çağrı
+ * sesi köprüsüdür (ShellAudio.kt). Bkz. docs/cagri-sesi.md.
  */
 object ShellMain {
     @JvmStatic
     fun main(args: Array<String>) {
         when (args.firstOrNull()) {
-            "probe" -> probe()
-            else -> println("kullanım: probe")
+            "probe" -> {
+                probe()
+                // Ses ortamının açtığı thread'ler süreci ayakta tutuyor; bitince çık.
+                System.out.flush()
+                Runtime.getRuntime().halt(0)
+            }
+            "audio" -> ShellAudio.main(args.drop(1).toSet())
+            else -> println("kullanım: probe | audio [test] [quiet]")
         }
     }
 
@@ -36,6 +42,7 @@ object ShellMain {
             })
         }
         println("çağrı sesi yakalanabilir: " + callAudio())
+        if (Build.VERSION.SDK_INT >= 33) ShellAudio.describe().forEach(::println)
     }
 
     /** IActivityManager.checkPermission(izin, pid, uid): bu sürecin (shell) izni. */

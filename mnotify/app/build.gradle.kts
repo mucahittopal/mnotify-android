@@ -12,8 +12,8 @@ android {
         applicationId = "com.mtlive.mnotify"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         // İki telefon da arm64; x86_64 emülatör için. 32 bitlik kopyalar
         // (Conscrypt'in yerel kütüphanesi) APK'yı birkaç MB şişiriyordu.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }

@@ -89,9 +89,9 @@ class CallActivity : ComponentActivity() {
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Spacer(Modifier.height(12.dp))
-                            // Çağrı diğer telefonda açılır, ses bu cihaza gelmez.
                             Text(
-                                "Ses SIM'li telefonda kalır, konuşmak için onu al.",
+                                if (Remote.flag("audio")) "Cevaplayınca ses bu telefona gelir."
+                                else "Ses SIM'li telefonda kalır, konuşmak için onu al.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -118,7 +118,9 @@ class CallActivity : ComponentActivity() {
                             }
                             Button(
                                 {
-                                    ClientService.answer(this@CallActivity)
+                                    if (Remote.flag("audio"))
+                                        startActivity(AudioCallActivity.intent(this@CallActivity, answer = true))
+                                    else ClientService.answer(this@CallActivity)
                                     finish()
                                 },
                                 Modifier.weight(1f).height(56.dp)

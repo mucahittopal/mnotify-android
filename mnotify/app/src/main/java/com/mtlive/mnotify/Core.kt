@@ -161,6 +161,18 @@ object Prefs {
     fun fastUsed(c: Context): Boolean = p(c).getBoolean("fastused", false)
     fun setFastUsed(c: Context, v: Boolean) = p(c).edit().putBoolean("fastused", v).apply()
 
+    /**
+     * Sunucu: ikinci telefon görüşmenin sesini alabilsin mi (Android 13+,
+     * shell yetkisi gerekir). Varsayılan kapalı: açıkken eşleşmiş telefon
+     * görüşmeleri dinleyebilir. Bkz. CallAudio.kt.
+     */
+    fun callAudio(c: Context): Boolean = p(c).getBoolean("callaudio", false)
+    fun setCallAudio(c: Context, v: Boolean) = p(c).edit().putBoolean("callaudio", v).apply()
+
+    /** Sunucu: ses ikinci telefondayken bu telefonun kulaklığı ve mikrofonu sussun mu. */
+    fun callQuiet(c: Context): Boolean = p(c).getBoolean("callquiet", false)
+    fun setCallQuiet(c: Context, v: Boolean) = p(c).edit().putBoolean("callquiet", v).apply()
+
     /** Sunucu: telefonun son bilinen açılış anı; değişirse yeniden başlamış. */
     fun bootAt(c: Context): Long = p(c).getLong("bootat", 0L)
     fun setBootAt(c: Context, v: Long) = p(c).edit().putLong("bootat", v).apply()
@@ -647,6 +659,9 @@ object Notif {
     /** İki taraf: shell yetkisi eşleşmesi (kodu buradan yazmak için). */
     const val ID_ADB = 58
 
+    /** Ses bu telefondayken mikrofon servisinin bildirimi. */
+    const val ID_AUDIO = 59
+
     fun init(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
         val notifSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -747,6 +762,22 @@ object Notif {
         Intent(c, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE
     )
+
+    /** Görüşme sesi ekranı; [answer] ise önce çağrıyı da cevaplar. */
+    private fun audioPi(c: Context, answer: Boolean) = PendingIntent.getActivity(
+        c, if (answer) 3 else 2, AudioCallActivity.intent(c, answer),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    fun audio(c: Context, text: String): Notification =
+        NotificationCompat.Builder(c, BG)
+            .setContentTitle("Görüşme sesi bu telefonda")
+            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(audioPi(c, false))
+            .build()
 
     fun ongoing(c: Context, t: String, s: String): Notification =
         NotificationCompat.Builder(c, BG)
@@ -960,6 +991,10 @@ object Notif {
     fun call(c: Context, who: String, state: String, sim: String = "") {
         val person = Person.Builder().setName(who).setImportant(true).build()
         val ringing = state == "RINGING"
+        // Ses köprüsü açıksa Yanıtla doğrudan ses ekranını açıyor. Yayın
+        // alıcısı ekran açamadığı (ve arka plandan mikrofon alınamadığı)
+        // için niyet etkinliğe gidiyor.
+        val voice = Remote.flag("audio")
 
         val b = NotificationCompat.Builder(c, if (ringing) CALL_CH else CALL_ON_CH)
             .setSmallIcon(R.drawable.ic_stat_call)
@@ -969,19 +1004,25 @@ object Notif {
             // Aynı bildirimin güncellenmesi zili yeniden çaldırmasın.
             .setOnlyAlertOnce(true)
             .setContentIntent(pi(c))
-            .setStyle(
-                if (ringing) NotificationCompat.CallStyle.forIncomingCall(
-                    person, act(c, CallActionReceiver.HANGUP), act(c, CallActionReceiver.ANSWER)
-                ) else NotificationCompat.CallStyle.forOngoingCall(
-                    person, act(c, CallActionReceiver.HANGUP)
-                )
+
+        // Android 12+ çağrı tarzını yalnızca tam ekran niyetiyle ya da ön plan
+        // servisinden kabul ediyor; süren çağrıda ikisi de yok ve bildirim
+        // IllegalArgumentException atıyordu ("Cevapla" uygulamayı düşürüyordu).
+        if (ringing) b.setStyle(
+            NotificationCompat.CallStyle.forIncomingCall(
+                person, act(c, CallActionReceiver.HANGUP),
+                if (voice) audioPi(c, true) else act(c, CallActionReceiver.ANSWER)
             )
+        ) else b.setContentTitle(who).setContentText("Görüşme sürüyor")
+            .addAction(R.drawable.ic_stat_call, "Kapat", act(c, CallActionReceiver.HANGUP))
 
         // Ekran kapalıyken uyansın diye tam ekran niyeti. İzin verilmemişse
         // sistem bunu sessizce yüksek öncelikli bildirime düşürüyor.
         if (ringing) b.setFullScreenIntent(callPi(c), true)
         // Çift SIM'de hangi hatta geldiği; tek SIM'de boş.
         if (sim.isNotBlank()) b.setSubText(sim)
+        if (voice && !ringing) b.setContentIntent(audioPi(c, false))
+            .addAction(R.drawable.ic_stat_call, "Ses burada", audioPi(c, false))
         when (state) {
             "DIALING" -> b.setContentText("Aranıyor")
             // Yanıtla'ya basıldı, sunucudan OFFHOOK henüz gelmedi.

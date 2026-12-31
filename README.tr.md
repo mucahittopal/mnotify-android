@@ -57,7 +57,7 @@ abonelik istiyor. MNotify iki cihazı doğrudan bağlar, arada kimse yok.
 | Cevaplama, reddetme, kapatma, arama | SIM'li telefondaki çağrıyı ikinci telefondan yönetmek | SIM'li telefonda Android'in `TelecomManager`'ı. **Konuşmanın kendisi SIM'li telefonda yapılır**: telefonu eline al ya da hoparlörünü veya kulaklığını kullan |
 | Çağrı geçmişi | Gelen, giden ve cevapsız çağrılar, sonuçlarıyla (reddedildi, cevaplanmadı, süre) | Her çağrıdan sonra SIM'li telefonun çağrı kaydından okunur |
 | Numara engelleme | Engellenen numaranın çağrısı çalmadan reddedilir, SMS'i iletilmez | SIM'li telefonda arama tarama servisi; rolü shell kurulumu verir |
-| Çağrı sesi | İkinci telefondan konuşmak | ❌ Normal Android uygulamaları çağrı sesini ne alabilir ne de çağrıya ses verebilir. Bkz. [Çağrı sesi neden yok](#çağrı-sesi-neden-yok) |
+| Çağrı sesi | Karşı tarafı ikinci telefondan duymak ve oradan konuşmak | 🧪 **SIM'li telefonda Android 13+** ve shell kurulumu ister; varsayılan kapalı. Shell yetkili bir yardımcı karşı tarafın sesini çağrıdan alır, seninkini çağrıya verir; telefonlar arasında şifreli gider. Yalnızca Android 14 emülatöründe denendi, gerçek telefonda henüz değil. Bkz. [Çağrı sesi](#çağrı-sesi) |
 
 ### Bağlantı
 
@@ -163,6 +163,9 @@ gri görünürse **Uygulama bilgisi → ⋮ → Kısıtlanmış ayarlara izin ve
   anahtarla sorgu–cevaptan geçmek zorunda; kaydedilmiş bir el sıkışma tekrar
   kullanılamaz, doğrulanmamış soketlere hiçbir şey gitmez. Ama TCP trafiğinin
   kendisi düz JSON: WiFi'da o ağı dinleyebilen biri mesajlarını okuyabilir.
+  Çağrı sesi istisna, her zaman şifreli (AES-GCM; anahtarı 8 karakterlik
+  eşleşme anahtarından türüyor: rastgele dinlemeye karşı yeter, kararlı bir
+  saldırgana karşı yetmez).
   Bluetooth (eşleşmeyle şifreli), kendi hotspot'un (WPA2) ya da güvendiğin bir
   ev ağı kullan; herkese açık ya da paylaşılan bir WiFi'da kullanma.
 - **Shell yetkisi güçlü bir yetki.** Shell kurulumu bu yüzden yalnızca sabit
@@ -172,19 +175,32 @@ gri görünürse **Uygulama bilgisi → ⋮ → Kısıtlanmış ayarlara izin ve
 - Yalnızca kendi telefonlarınla ve kendi hattınla kullan. Başkasının
   mesajlarını okumak birçok ülkede suç.
 
-## Çağrı sesi neden yok
+## Çağrı sesi
 
-Çağrı sesini okumak, normal uygulamaların alamadığı ayrıcalıklı
-`CAPTURE_AUDIO_OUTPUT` iznini istiyor. Çoğu Qualcomm telefonda çağrı sesi
-Android'in ses katmanından hiç geçmiyor bile; modem ile codec arasında
-donanımda akıyor. Çağrının giden tarafına ses vermenin ise hiçbir genel API'si
-yok. Bluetooth eller serbest kiti taklidi çağrı kontrolünü veriyor ama sesi
-vermiyor, çünkü Android uygulamaları sesi taşıyan SCO bağlantılarını kabul
-edemiyor.
+Normal bir Android uygulaması çağrı sesini ne okuyabilir ne de çağrıya ses
+verebilir. **Android 13+**'ta `shell` kullanıcısı gizli sistem API'leriyle
+bunu yapabiliyor; MNotify telefonun kendi kablosuz hata ayıklaması üzerinden
+küçük bir yardımcı başlatıyor. Root gerekmiyor.
 
-Root'lu Qualcomm telefonlar ve shell yetkili Android 13+ bazı kapılar açıyor.
-Araştırma [docs/cagri-sesi.md](docs/cagri-sesi.md)'de. O zamana kadar çağrıyı
-SIM'li telefondan aç.
+1. SIM'li telefonda: Ayarlar → "Shell yetkisi" (eşleş ve kur), sonra "Görüşme
+   sesini ikinci telefona ver"i aç.
+2. İkinci telefonda: Araçlar → "Köprüyü test et". Konuş, sesin bir saniye
+   sonra geri gelir. Çağrının kendisi dışında her şeyi sınar.
+3. Çağrıyı ikinci telefondan cevapla ya da görüşme sırasında "Ses burada"ya bas.
+
+Bilmen gerekenler:
+
+- **Deneysel.** Android 14 emülatöründe uçtan uca çalıştı. SIM takılı gerçek
+  bir Android 13+ telefonda henüz denenmedi; çalışması telefonun ses donanımına
+  bağlı. Shell bölümündeki "Yetki testi" telefonunun ne bildirdiğini gösterir.
+- SIM'li telefonda WiFi açık olmalı, çünkü kablosuz hata ayıklama onu istiyor.
+- Açıkken eşleşmiş telefon görüşmelerini dinleyebilir.
+- Android 12 ve öncesi (buradaki LG G7 dahil) bunu yapamaz; çağrıyı SIM'li
+  telefondan aç.
+- Hiçbir şey kaydedilmez. Yine de çağrıyı aktarmak bulunduğun yerde karşı
+  tarafın rızasını gerektirebilir.
+
+Arka planı ve diğer projelerin bulguları [docs/cagri-sesi.md](docs/cagri-sesi.md)'de.
 
 ## Sınırlar
 
@@ -213,7 +229,7 @@ mnotify/            Android projesi (Android Studio'da bu klasörü aç)
   app/src/main/     Kotlin kaynakları, her özellik kendi dosyasında
   app/src/test/     birim testleri (saf JVM)
 docs/teknik.md      teknik başvuru: protokol, mimari, izinler, sınırlar
-docs/cagri-sesi.md  çağrı sesini köprüleme araştırması
+docs/cagri-sesi.md  çağrı sesi köprüsü: tasarım, bulgular, açık sorular
 ```
 
 ## Lisans

@@ -287,6 +287,7 @@ class ClientService : Service() {
             connected = false
             transport = ""
             out = null
+            CallAudioService.onDisconnected()
             serverStatus = null
             // Kopukken de radyo açık kalmalı, yoksa yeniden bağlanamıyor.
             syncWifiLock(true)
@@ -507,6 +508,8 @@ class ClientService : Service() {
             )
         )
         send(msg("contacts_sync"))
+        // Görüşme sırasında kopup bağlandıysa ses kaldığı yerden sürsün.
+        CallAudioService.onConnected(link.kind)
         // Geçmiş penceresinden eski konuşmalar da listede görünsün; eski sunucu yok sayar.
         send(msg("threads", "limit" to 100))
 
@@ -558,6 +561,8 @@ class ClientService : Service() {
             while (running) {
                 Thread.sleep(BT_PROBE_MS)
                 if (!Prefs.btFirst(this)) continue
+                // Görüşme sesi akarken bağlantı değiştirme.
+                if (CallAudioService.active) continue
                 val bt = connectBt() ?: continue
                 // Biz bağlanırken oturum bittiyse ana döngü zaten yeniden kuruyor.
                 if (Thread.currentThread().isInterrupted) {
@@ -636,6 +641,9 @@ class ClientService : Service() {
     }
 
     private fun dispatch(o: JSONObject, kind: String) {
+        // Saniyede 25 paket; arayüze ve günlüğe uğramadan doğrudan hoparlöre.
+        if (o.optString("t") == "af") return CallAudioService.onFrame(o)
+
         // Günlükten gelen her olayın sıra numarası var; nerede kaldığımızı buradan biliyoruz.
         o.optLong("seq").takeIf { it > 0 }?.let { Prefs.setSeq(this, it) }
 
@@ -759,6 +767,8 @@ class ClientService : Service() {
                 Stores.changed()
             }
 
+            "audio_state" -> CallAudioService.onState(o)
+
             "error" -> Notif.alert(this, "MNotify hatası", o.optString("detail"))
             "call" -> onCall(o, replay, notifiable)
             "call_result" -> onCallResult(o, notifiable)
@@ -811,6 +821,7 @@ class ClientService : Service() {
             return
         }
         if (state == "IDLE") {
+            CallAudioService.onCallEnded()
             Notif.clearCall(this)
             return
         }

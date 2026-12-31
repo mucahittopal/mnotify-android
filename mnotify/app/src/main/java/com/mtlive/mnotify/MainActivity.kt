@@ -855,14 +855,26 @@ private fun CallCard(c: JSONObject, dismiss: () -> Unit) {
             )
             if (sim.isNotBlank()) Text(sim, style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.height(4.dp))
-            // Çağrı diğer telefonda açılır, ses bu cihaza gelmez.
+            // Ses köprüsü kapalıysa çağrı diğer telefonda açılır, ses bu cihaza gelmez.
+            val voice = Remote.flag("audio")
             Text(
-                "Ses SIM'li telefonda kalır, konuşmak için onu al.",
+                if (!voice) "Ses SIM'li telefonda kalır, konuşmak için onu al."
+                else if (ringing) "Cevaplayınca ses bu telefona gelir."
+                else if (CallAudioService.active) "Ses bu telefonda."
+                else "Ses SIM'li telefonda; istersen buraya al.",
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (ringing) Button({ ClientService.answer(ctx) }) {
+                if (voice && !ringing) Button({ ctx.startActivity(AudioCallActivity.intent(ctx)) }) {
+                    Icon(Icons.Default.Call, null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text(if (CallAudioService.active) "Ses ekranı" else "Ses burada")
+                }
+                if (ringing) Button({
+                    if (voice) ctx.startActivity(AudioCallActivity.intent(ctx, answer = true))
+                    else ClientService.answer(ctx)
+                }) {
                     Icon(Icons.Default.Call, null, Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text("Cevapla")
@@ -1515,6 +1527,7 @@ fun SettingsScreen(ctx: Context, role: String, onBack: () -> Unit, onRoleReset: 
 
             if (role == "server") item { ServerPermsSection(ctx) }
             item { ShellSection(ctx, role) }
+            if (role == "server") item { CallAudioSection(ctx) }
             item { VersionSection(ctx, role) }
             item { ReportSection(ctx) }
 

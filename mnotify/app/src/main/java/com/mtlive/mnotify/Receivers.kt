@@ -143,6 +143,7 @@ class CallReceiver : BroadcastReceiver() {
             TelephonyManager.EXTRA_STATE_OFFHOOK -> "OFFHOOK"
             else -> "IDLE"
         }
+        if (state == "IDLE") AudioHost.stop("görüşme bitti", call = true) else AudioHost.warm(c)
         Diag.log("çağrı", state + if (slot >= 0) " SIM ${slot + 1}" else "")
         Bus.push(
             c,

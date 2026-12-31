@@ -4,11 +4,10 @@ Bu not, çağrı sesinin iki telefon arasında **root olmadan** aktarılıp
 aktarılamayacağına dair araştırmayı, Samsung uygulamasının ters mühendislik
 sonucunu ve MNotify'a eklenecek shell (uid 2000) tabanlı yolun planını topluyor.
 
-Durum: **çağrı sesi henüz uygulanmadı.** Elde Android 13+ ve SIM'li bir cihaz
-yok (SIM Android 10 LG G7'de). Bu belge, öyle bir cihaz çıktığında hızlı
-uygulamak için. Ön koşulun ilk parçası artık MNotify'da: Shizuku'suz shell
-yetkisi (`Adb.kt`, `ShellMain.kt`; aşağıda "Tether, EZcall ve SimBridge'den
-öğrenilenler").
+Durum (31 Ara 2026): **uygulandı, deneysel, varsayılan kapalı.** Android 14
+emülatöründe uçtan uca çalıştı; SIM takılı gerçek bir Android 13+ telefonda
+**henüz denenmedi** (SIM Android 10 LG G7'de). Ne yapıldığı ve ne denendiği:
+[Uygulama](#uygulama).
 
 ## Özet
 
@@ -130,38 +129,64 @@ değil.
 - Cevapla/kapat/DTMF/mute public `Call`/`InCallService` metotları; giden için
   `TelecomManager.placeCall()`.
 
-## MNotify'a eklenecekler (yapılacak)
+## Uygulama
 
-1. ~~**Gradle**: Shizuku bağımlılıkları~~ — gerek kalmadı. Shell bağlantısı
-   artık MNotify'ın kendisinde (24 Ara 2026): `libadb-android` ile telefonun
-   kendi adbd'sine bağlanıyor (`Adb.kt`), shell olarak çalışacak kod
-   `CLASSPATH=<apk> app_process /system/bin com.mtlive.mnotify.ShellMain`
-   ile başlıyor (`ShellMain.kt`; şimdilik yalnızca `probe`: izinler ve
-   `isPstnCallAudioInterceptable()`).
-2. **Ses yardımcısı** (`ShellMain`'e yeni komut, shell uid 2000): yukarıdaki
-   downlink yakalama + uplink enjeksiyon; ses çerçeveler halinde MNotify
-   sürecine bir yerel sokete akar. Shell oturumu kapanınca ölmesin diye
-   EZcall gibi `setsid app_process /system/bin --nice-name=mnotify-audio ...`
-   ile, Tether gibi `shell,raw:` (PTY'siz) akıştan başlatılmalı.
-3. **Protokol**: yeni `audio` çerçeve türü (PROTO artışı). Sunucu→istemci
-   downlink, istemci→sunucu uplink. RFCOMM'da bant dar; WiFi tercih edilmeli.
-   EZcall ses için yerel WiFi (hotspot) kullanıyor, Bluetooth'u yedek tutuyor;
-   MNotify'daki hızlı aktarım ağı (`FastLink.kt`, yerel hotspot) aynı işi
-   görebilir. Kodlama: Opus, 20 ms çerçeve (EZcall).
-4. **İstemci**: gelen ses `AudioTrack` (USAGE_VOICE_COMMUNICATION) ile hoparlöre;
-   mikrofon `AudioRecord` ile okunup sunucuya. Akustik yankı sorun olursa
-   kulaklık/eller-serbest önerilir.
-5. **Yetenek testi**: istemci ekranında yalnızca Android 13+ ve Shizuku varken
-   görünen "Çağrı sesi (deneysel)" bölümü; `isPstnCallAudioInterceptable()` ve
-   Shizuku durumunu raporlar, kurulmadan açılmaz.
-6. **Rol**: ses yakalama SIM'li (sunucu) tarafta; o yüzden bu özellik yalnızca
-   sunucu Android 13+ iken anlamlı.
+```
+çağrı <-> ShellAudio (shell, uid 2000) <-> AudioHost <-> bağlantı <-> CallAudioService
+          stdin/stdout, adb kanalı        SIM'li tel.  WiFi ya da BT   ikinci telefon
+```
+
+- **Yardımcı** (`ShellAudio.kt`): `ShellMain audio [test] [quiet]`. Yakalama
+  sırası `intercept` → `voice_downlink` → `telephony_rx`; 6 saniye tam sıfır
+  gelirse sonrakine geçer. Verme sırası `intercept` → `telephony_tx`,
+  Samsung + Snapdragon'da tersi; Qualcomm mikser ayarında `afe-proxy-playback`
+  yoksa `intercept` hiç denenmez. Açılan iz `TYPE_TELEPHONY`'ye yönlenmediyse
+  kapatılır: ses hoparlörden odaya çalmasın.
+- **Ayrı soket yok.** Yardımcı MNotify'la adb akışının stdin/stdout'u üzerinden
+  konuşur; telefondaki başka bir uygulama sese ulaşamaz. Akış kapanınca
+  yardımcı kendini toparlayıp çıkar. adbd o anda sürece sinyal yolluyor, bu
+  yüzden komut `trap '' HUP PIPE` ile başlıyor (yoksa susturma geri alınmadan
+  ölüyordu, emülatörde görüldü).
+- **Taşıma**: mevcut bağlantı, 40 ms'lik ADPCM paketleri, AES-GCM. İki yön ~25
+  KB/sn; RFCOMM'un ölçülen ~120 KB/sn'sine sığar. Opus yerine ADPCM: gecikmesi
+  cihaza göre değişmiyor ve JVM'de sınanabiliyor. BLE yavaş, reddedilir.
+- **İkinci telefon** (`CallAudioService`): mikrofon türünde ön plan servisi,
+  yankı giderme, kulaklık/hoparlör seçimi, 100 ms tampon. Bağlantı koparsa 20
+  saniye bekler, dönünce sesi yeniden ister.
+- **"Bu telefonu sustur"** (varsayılan kapalı): kulaklık Qualcomm'da
+  `device_mute`, ötekilerde en alt ses adımı; mikrofon yalnızca Qualcomm +
+  `telephony_tx` iken. Değişenler `/data/local/tmp/mnotify-ses`'e yazılır, ani
+  ölümde sonraki başlangıç geri alır. `l_voice_*_control_mode` ve
+  `MODE_CALL_REDIRECT` bilerek kullanılmadı.
+
+### Denenenler (Android 14 emülatörü, 31 Ara 2026)
+
+| Deneme | Sonuç |
+|---|---|
+| Köprü testi (yankı), PC istemcisi | 176 paket, 0 kayıp; ton düzeyi 5671 (beklenen 5657); 1 sn'lik yankının üstüne ~70-100 ms |
+| Emülatör çağrısı | `intercept` iki yönde açıldı, giden iz `TELEPHONY_TX`'te; açılma 0,7-1,1 sn (bir kez 2,3) |
+| Bitirme: ikinci telefon, karşı taraf, uygulamanın ölmesi | Yardımcı kapandı, ses düzeyi geri geldi |
+| İstemci ekranı, sahte sunucuyla | Cevaplama, izin, arka planda mikrofon, kopup sürme, kapatma |
+
+Emülatörün "karşı tarafı" yapay bir ton; konuşma kalitesi, yankı ve gerçek
+modemin sesi verip vermediği bilinmiyor.
+
+### Gerçek telefonda ilk bakılacaklar
+
+1. "Yetki testi": dört izin, `çağrı sesi yakalanabilir`, iki çağrı aygıtı.
+2. "Köprüyü test et": gecikme ve yankı.
+3. Gerçek çağrı, "Bu telefonu sustur" kapalı. Sorun raporundaki `[ses]`
+   satırları hangi yolun açıldığını yazar.
+4. Karşı taraf duymuyorsa: yol açılmış görünse de sessiz olabilir (Tether'in
+   bulgusu). Şu an bunu kendiliğinden fark eden bir sınama yok.
 
 ## Tether, EZcall ve SimBridge'den öğrenilenler (24 Ara 2026)
 
 Üç açık kaynak proje aynı işi yapıyor: SIM'li Android telefonu bir köprüye
 çevirip aramaları, SMS'i ve (Android 13+'ta) çağrı sesini başka cihaza
-taşıyor. İncelenen kopyalar yalnızca okundu, kod alınmadı.
+taşıyor. İncelenen kopyalar önce yalnızca okundu; 31 Aralık'ta
+`ShellAudio.kt` Tether'in (MIT) shell ortamı ve iz açma kodundan uyarlandı,
+lisansı NOTICE'ta. SimBridge'den (GPLv2) kod alınmadı.
 
 - [Tether](https://github.com/amirwmr/tether) (MIT): SIM'li Android → iPhone
   ya da ikinci Android. Uyumluluk tablosunda **Android 10: çağrı sesi hariç

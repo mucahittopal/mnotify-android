@@ -9,6 +9,7 @@ import android.database.ContentObserver
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -29,7 +30,8 @@ import kotlin.concurrent.thread
  * Bu sürümün sunucu olarak tanıdığı komut grupları; istemci düğmeleri buna
  * göre açıyor. Yetkinin o an verilip verilmediği ayrı ("flags").
  */
-private val CAPS = listOf("ussd", "ring", "block", "del", "sched", "apps", "fwd", "fast", "shell", "events")
+private val CAPS = listOf("ussd", "ring", "block", "del", "sched", "apps", "fwd", "fast", "shell", "events") +
+        if (Build.VERSION.SDK_INT >= 33) listOf("audio") else emptyList()
 
 class ServerService : Service() {
 
@@ -78,6 +80,8 @@ class ServerService : Service() {
         watchCallLog()
         if (Prefs.keepTether(this)) Tether.start(this)
         PhoneWatch.start(this)
+        // Çağrı geldiğinde shell bağlantısı hazır olsun.
+        AudioHost.warm(this)
         Forward.start(this)
         // Kapalıyken zamanı geçen mesajlar şimdi gider; alarm yeniden kurulur
         // (yeniden başlatma alarmları siliyor).
@@ -317,6 +321,7 @@ class ServerService : Service() {
             if (authed) Diag.err("sunucu", "oturum hatası", e, withMessage = false)
         } finally {
             Bus.remove(peer)
+            AudioHost.peerGone(peer)
             if (authed) {
                 Diag.log("sunucu", "istemci koptu: ${peer.name}, ${(System.currentTimeMillis() - started) / 1000} sn")
             }
@@ -456,6 +461,11 @@ class ServerService : Service() {
                     Bus.to(peer, msg("shell_result", "text" to Adb.remoteSetup(this)))
                 }
 
+                // Görüşme sesi. Bkz. CallAudio.kt.
+                "af" -> AudioHost.onFrame(peer, o)
+                "audio_start" -> AudioHost.start(this, peer, kind, o)
+                "audio_stop" -> AudioHost.stop("ikinci telefon bıraktı", peer)
+
                 "call_answer" -> answer()
                 "call_hangup" -> hangup()
                 "call_dial" -> dial(o.getString("number"), o.optInt("sim", -1))
@@ -579,6 +589,7 @@ class ServerService : Service() {
         if (Adb.connected) add("adb")
         if (FastAp.permitted(this@ServerService) && FastAp.locationOk(this@ServerService)) add("fastok")
         if (Ring.on) add("ring")
+        if (AudioHost.enabled(this@ServerService)) add("audio")
     }
 
     private fun telecom() = getSystemService(TelecomManager::class.java)
@@ -778,6 +789,7 @@ class ServerService : Service() {
         PhoneWatch.stop(this)
         Forward.stop()
         FastAp.stop("servis durdu")
+        AudioHost.stop("servis durdu")
         Ring.stop(this)
         ad.stop()
         runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
